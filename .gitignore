@@ -1,0 +1,10 @@
+# Build outputs & temporary files
+*.exe
+*.pdb
+*.tmp
+*.log
+
+# OS metadata
+Thumbs.db
+Desktop.ini
+.DS_Store

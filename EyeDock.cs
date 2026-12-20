@@ -1,0 +1,6749 @@
+﻿// EyeDock v5.0 - Sovereign Dynamic Island & Living Eye Hub for Windows 10/11 (C# 5.0 / .NET 4.x)
+// Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
+// Exclusive v5.0 Features:
+//   - 10 Living Eye Species (Added Sharingan, Cosmic Galaxy, Fire Phoenix) + Scale & Ghost Stealth Mode
+//   - Magnetic Drag & Drop Floating Shelf (Yoink/Dropover style) + Drag-Out from ANY card into any app
+//   - Zero-Polling Native Smart Clipboard Vault (Texts, Links, Live Color Swatches, Code, Files)
+//   - Real-Time FileSystemWatcher Instant Indexing (Downloads, Desktop, Screenshots, Documents)
+//   - Spotlight Keyboard Navigation + Built-in Instant Math Calculator + Quick System & Web Commands
+//   - Quick-Look File/Image/Text Preview Drawer + Direct File Copy (Ctrl+Shift+C)
+//   - 20-20-20 Eye Care Guardian + Live CPU & RAM Telemetry + Adaptive 0% Idle CPU Engine
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace EyeDock
+{
+    // -----------------------------------------------------------------------
+    // Data Models & Settings (Backward-Compatible with v4.x)
+    // -----------------------------------------------------------------------
+
+    public enum CardActionKind
+    {
+        NormalFile = 0,
+        ClipboardText = 1,
+        ClipboardLink = 2,
+        ClipboardColor = 3,
+        ClipboardFile = 4,
+        CalcResult = 5,
+        SystemCommand = 6,
+        WebUrl = 7
+    }
+
+    [DataContract]
+    public class IndexedItem
+    {
+        [DataMember]
+        public string Name;
+
+        [DataMember]
+        public string Path;
+
+        [DataMember]
+        public string Category;
+
+        [DataMember]
+        public long Size;
+
+        [DataMember]
+        public long LastWriteUtcTicks;
+
+        [DataMember]
+        public int Usage;
+
+        // Runtime-only enriched metadata for v5 smart cards (Clipboard, Calc, Commands)
+        [IgnoreDataMember]
+        public CardActionKind ActionKind;
+
+        [IgnoreDataMember]
+        public string ExtraPayload;
+
+        [IgnoreDataMember]
+        public string CustomSubtitle;
+
+        [IgnoreDataMember]
+        public string CustomExtBadge;
+    }
+
+    [DataContract]
+    public class IndexPayload
+    {
+        [DataMember]
+        public int IndexVersion;
+
+        [DataMember]
+        public long LastScanUtcTicks;
+
+        [DataMember]
+        public Dictionary<string, int> Usage;
+
+        [DataMember]
+        public List<string> Pinned;
+
+        [DataMember]
+        public Dictionary<string, List<IndexedItem>> Items;
+    }
+
+    [DataContract]
+    public class ClipboardEntry
+    {
+        [DataMember]
+        public string Id;
+
+        [DataMember]
+        public string Title;
+
+        [DataMember]
+        public string Content;
+
+        [DataMember]
+        public string Kind; // "TEXT", "LINK", "COLOR", "CODE", "FILE"
+
+        [DataMember]
+        public long TimestampUtcTicks;
+
+        [DataMember]
+        public int Usage;
+    }
+
+    [DataContract]
+    public class ClipboardPayload
+    {
+        [DataMember]
+        public List<ClipboardEntry> Entries;
+    }
+
+    [DataContract]
+    public class ShelfPayload
+    {
+        [DataMember]
+        public List<IndexedItem> Items;
+    }
+
+    [DataContract]
+    public class EyeSettings
+    {
+        [DataMember]
+        public string Shape;
+
+        [DataMember]
+        public int ColorArgb;
+
+        [DataMember]
+        public bool HasCustomPos;
+
+        [DataMember]
+        public int CustomX;
+
+        [DataMember]
+        public int CustomY;
+
+        [DataMember]
+        public float EyeScale;
+
+        [DataMember]
+        public bool StealthIdle;
+
+        [DataMember]
+        public bool EyeCareEnabled;
+
+        [DataMember]
+        public int EyeCareMinutes;
+
+        [DataMember]
+        public bool ClipboardEnabled;
+
+        [DataMember]
+        public bool InitializedV5;
+
+        public EyeSettings()
+        {
+            Shape = "cat";
+            ColorArgb = Color.FromArgb(48, 209, 88).ToArgb();
+            HasCustomPos = false;
+            CustomX = -1;
+            CustomY = -1;
+            EyeScale = 1.0f;
+            StealthIdle = false;
+            EyeCareEnabled = true;
+            EyeCareMinutes = 20;
+            ClipboardEnabled = true;
+            InitializedV5 = true;
+        }
+
+        public void Normalize()
+        {
+            if (string.IsNullOrEmpty(Shape)) Shape = "cat";
+            if (ColorArgb == 0) ColorArgb = Color.FromArgb(48, 209, 88).ToArgb();
+            if (EyeScale < 0.70f || EyeScale > 1.50f) EyeScale = 1.0f;
+            if (!InitializedV5)
+            {
+                StealthIdle = false;
+                EyeCareEnabled = true;
+                EyeCareMinutes = 20;
+                ClipboardEnabled = true;
+                InitializedV5 = true;
+            }
+            if (EyeCareMinutes < 5 || EyeCareMinutes > 120) EyeCareMinutes = 20;
+        }
+    }
+
+    public class CategoryMeta
+    {
+        public string Key;
+        public string Label;
+        public string Icon;
+        public Color Accent;
+        public Color GlowBg;
+
+        public CategoryMeta(string key, string label, string icon, Color accent, Color glowBg)
+        {
+            Key = key;
+            Label = label;
+            Icon = icon;
+            Accent = accent;
+            GlowBg = glowBg;
+        }
+    }
+
+    public enum SortMode
+    {
+        MostUsed = 0,
+        Newest = 1,
+        Largest = 2,
+        Name = 3
+    }
+
+    // -----------------------------------------------------------------------
+    // Native Win32, Clipboard Listener, Memory Telemetry & Shell COM Interop
+    // -----------------------------------------------------------------------
+
+    internal static class NativeMethods
+    {
+        public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
+        public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
+        public const int VK_LBUTTON = 0x01;
+        public const int VK_RBUTTON = 0x02;
+        public const int WM_HOTKEY = 0x0312;
+        public const int WM_CLIPBOARDUPDATE = 0x031D;
+        public const uint MOD_ALT = 0x0001;
+        public const uint MOD_CONTROL = 0x0002;
+        public const uint MOD_SHIFT = 0x0004;
+        public const uint VK_SPACE = 0x20;
+        public const uint SHERB_NOCONFIRMATION = 0x00000001;
+        public const uint SHERB_NOPROGRESSUI = 0x00000002;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FILETIME
+        {
+            public uint dwLowDateTime;
+            public uint dwHighDateTime;
+
+            public ulong ToUInt64()
+            {
+                return (((ulong)dwHighDateTime) << 32) | dwLowDateTime;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public class MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+
+            public MEMORYSTATUSEX()
+            {
+                dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SIZE
+        {
+            public int cx;
+            public int cy;
+
+            public SIZE(int w, int h)
+            {
+                cx = w;
+                cy = h;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MONITORINFO
+        {
+            public uint cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [Flags]
+        public enum SIIGBF : uint
+        {
+            SIIGBF_RESIZETOFIT = 0x00,
+            SIIGBF_BIGGERSIZEOK = 0x01,
+            SIIGBF_MEMORYONLY = 0x02,
+            SIIGBF_ICONONLY = 0x04,
+            SIIGBF_THUMBNAILONLY = 0x08,
+            SIIGBF_INCACHEONLY = 0x10
+        }
+
+        [ComImport]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+        public interface IShellItemImageFactory
+        {
+            [PreserveSig]
+            int GetImage(SIZE size, SIIGBF flags, out IntPtr phbm);
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        public static extern int SHCreateItemFromParsingName(
+            [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+            IntPtr pbc,
+            ref Guid riid,
+            [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SHEmptyRecycleBin(IntPtr hwnd, string pszRootPath, uint dwFlags);
+
+        [DllImport("gdi32.dll")]
+        public static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
+        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll")]
+        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool AddClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool LockWorkStation();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetSystemTimes(
+            out FILETIME lpIdleTime,
+            out FILETIME lpKernelTime,
+            out FILETIME lpUserTime);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
+
+        [DllImport("shell32.dll")]
+        public static extern int SHQueryUserNotificationState(out int pquns);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool QueryFullProcessImageName(
+            IntPtr hProcess,
+            uint dwFlags,
+            StringBuilder lpExeName,
+            ref uint lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool CloseHandle(IntPtr hObject);
+    }
+
+    // -----------------------------------------------------------------------
+    // Built-In Zero-Dependency Recursive Descent Math Evaluator
+    // Supports: +, -, *, /, %, ^, ( ), pi, sqrt(), sin(), cos(), tan(), abs()
+    // -----------------------------------------------------------------------
+
+    internal static class MathEvaluator
+    {
+        public static bool TryEvaluate(string expr, out double result)
+        {
+            result = 0.0;
+            if (string.IsNullOrEmpty(expr)) return false;
+
+            string s = expr.Trim();
+            if (s.StartsWith("=", StringComparison.Ordinal)) s = s.Substring(1).Trim();
+            if (s.Length < 2 || s.Length > 120) return false;
+
+            // Require at least one digit and at least one math operator or function
+            bool hasDigit = false;
+            bool hasOp = false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c >= '0' && c <= '9') hasDigit = true;
+                else if (c == '+' || c == '-' || c == '*' || c == '/' || c == '^' || c == '%' || c == '(') hasOp = true;
+                else if (c == 'x' || c == 'X' || c == '×' || c == '÷') hasOp = true;
+            }
+            if (!hasDigit || !hasOp) return false;
+
+            s = s.Replace("×", "*").Replace("÷", "/");
+
+            try
+            {
+                Parser p = new Parser(s);
+                double val = p.ParseExpression();
+                p.SkipSpaces();
+                if (p.Pos != p.Text.Length) return false;
+                if (double.IsNaN(val) || double.IsInfinity(val)) return false;
+
+                // Do not treat plain single numbers like "-5" as calculator queries unless "=" prefix was used
+                double plain;
+                if (!expr.TrimStart().StartsWith("=", StringComparison.Ordinal) &&
+                    double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out plain))
+                {
+                    return false;
+                }
+
+                result = Math.Round(val, 8);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private class Parser
+        {
+            public readonly string Text;
+            public int Pos;
+
+            public Parser(string text)
+            {
+                Text = text;
+                Pos = 0;
+            }
+
+            public void SkipSpaces()
+            {
+                while (Pos < Text.Length && char.IsWhiteSpace(Text[Pos])) Pos++;
+            }
+
+            public double ParseExpression()
+            {
+                double v = ParseTerm();
+                while (true)
+                {
+                    SkipSpaces();
+                    if (Pos < Text.Length && Text[Pos] == '+')
+                    {
+                        Pos++;
+                        v += ParseTerm();
+                    }
+                    else if (Pos < Text.Length && Text[Pos] == '-')
+                    {
+                        Pos++;
+                        v -= ParseTerm();
+                    }
+                    else break;
+                }
+                return v;
+            }
+
+            private double ParseTerm()
+            {
+                double v = ParsePower();
+                while (true)
+                {
+                    SkipSpaces();
+                    if (Pos < Text.Length && Text[Pos] == '*')
+                    {
+                        Pos++;
+                        v *= ParsePower();
+                    }
+                    else if (Pos < Text.Length && Text[Pos] == '/')
+                    {
+                        Pos++;
+                        double d = ParsePower();
+                        if (Math.Abs(d) < 1e-15) throw new DivideByZeroException();
+                        v /= d;
+                    }
+                    else if (Pos < Text.Length && Text[Pos] == '%')
+                    {
+                        Pos++;
+                        double d = ParsePower();
+                        if (Math.Abs(d) < 1e-15) throw new DivideByZeroException();
+                        v %= d;
+                    }
+                    else break;
+                }
+                return v;
+            }
+
+            private double ParsePower()
+            {
+                double v = ParseUnary();
+                SkipSpaces();
+                if (Pos < Text.Length && Text[Pos] == '^')
+                {
+                    Pos++;
+                    double exp = ParsePower();
+                    v = Math.Pow(v, exp);
+                }
+                return v;
+            }
+
+            private double ParseUnary()
+            {
+                SkipSpaces();
+                if (Pos < Text.Length && Text[Pos] == '+')
+                {
+                    Pos++;
+                    return ParseUnary();
+                }
+                if (Pos < Text.Length && Text[Pos] == '-')
+                {
+                    Pos++;
+                    return -ParseUnary();
+                }
+                return ParsePrimary();
+            }
+
+            private double ParsePrimary()
+            {
+                SkipSpaces();
+                if (Pos >= Text.Length) throw new FormatException();
+
+                if (Text[Pos] == '(')
+                {
+                    Pos++;
+                    double inside = ParseExpression();
+                    SkipSpaces();
+                    if (Pos >= Text.Length || Text[Pos] != ')') throw new FormatException();
+                    Pos++;
+                    return inside;
+                }
+
+                if (char.IsLetter(Text[Pos]))
+                {
+                    int start = Pos;
+                    while (Pos < Text.Length && char.IsLetter(Text[Pos])) Pos++;
+                    string ident = Text.Substring(start, Pos - start).ToLowerInvariant();
+                    if (ident == "pi") return Math.PI;
+                    if (ident == "e") return Math.E;
+
+                    SkipSpaces();
+                    if (Pos >= Text.Length || Text[Pos] != '(') throw new FormatException();
+                    Pos++;
+                    double arg = ParseExpression();
+                    SkipSpaces();
+                    if (Pos >= Text.Length || Text[Pos] != ')') throw new FormatException();
+                    Pos++;
+
+                    if (ident == "sqrt") return Math.Sqrt(arg);
+                    if (ident == "abs") return Math.Abs(arg);
+                    if (ident == "sin") return Math.Sin(arg * Math.PI / 180.0);
+                    if (ident == "cos") return Math.Cos(arg * Math.PI / 180.0);
+                    if (ident == "tan") return Math.Tan(arg * Math.PI / 180.0);
+                    if (ident == "round") return Math.Round(arg);
+                    throw new FormatException();
+                }
+
+                int numStart = Pos;
+                bool seenDot = false;
+                while (Pos < Text.Length)
+                {
+                    char c = Text[Pos];
+                    if (c >= '0' && c <= '9') Pos++;
+                    else if (c == '.' && !seenDot) { seenDot = true; Pos++; }
+                    else if (c == ',') Pos++; // allow thousands separator like 1,250 * 4
+                    else break;
+                }
+                if (Pos == numStart) throw new FormatException();
+                string rawNum = Text.Substring(numStart, Pos - numStart).Replace(",", "");
+                double parsed;
+                if (!double.TryParse(rawNum, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
+                    throw new FormatException();
+                return parsed;
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Windows Startup Registry Helper (Live Toggle Inside EyeDock UI)
+    // -----------------------------------------------------------------------
+
+    internal static class StartupManager
+    {
+        private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string AppValueName = "EyeDock";
+
+        public static bool IsStartupEnabled()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
+                {
+                    if (key == null) return false;
+                    object val = key.GetValue(AppValueName);
+                    return val != null && val.ToString().Length > 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool SetStartupEnabled(bool enable)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                {
+                    if (key == null) return false;
+                    if (enable)
+                    {
+                        string exe = "\"" + Application.ExecutablePath + "\"";
+                        key.SetValue(AppValueName, exe, RegistryValueKind.String);
+                    }
+                    else
+                    {
+                        if (key.GetValue(AppValueName) != null)
+                            key.DeleteValue(AppValueName, false);
+                    }
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Graphics Helpers & Custom Flicker-Free Controls
+    // -----------------------------------------------------------------------
+
+    internal static class GraphicsHelper
+    {
+        public static GraphicsPath CreateRoundedRect(float x, float y, float width, float height, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            float d = Math.Min(radius * 2f, Math.Min(width, height));
+            if (d <= 0.5f)
+            {
+                path.AddRectangle(new RectangleF(x, y, width, height));
+                return path;
+            }
+            path.AddArc(x, y, d, d, 180, 90);
+            path.AddArc(x + width - d, y, d, d, 270, 90);
+            path.AddArc(x + width - d, y + height - d, d, d, 0, 90);
+            path.AddArc(x, y + height - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        public static void FillAndStrokeRounded(Graphics g, float x, float y, float w, float h, float r, Color fill, Color border, float borderW)
+        {
+            if (w <= 1f || h <= 1f) return;
+            using (GraphicsPath path = CreateRoundedRect(x, y, w, h, r))
+            using (SolidBrush br = new SolidBrush(fill))
+            using (Pen pen = new Pen(border, borderW))
+            {
+                g.FillPath(br, path);
+                if (borderW > 0f) g.DrawPath(pen, path);
+            }
+        }
+
+        public static void DrawGlassSheet(Graphics g, int w, int h, float radius, Color accentAura, Color borderColor)
+        {
+            if (w <= 4 || h <= 4) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath path = CreateRoundedRect(0.5f, 0.5f, w - 1.5f, h - 1.5f, radius))
+            {
+                using (LinearGradientBrush bg = new LinearGradientBrush(
+                    new PointF(0, 0), new PointF(0, h),
+                    Color.FromArgb(24, 26, 36),
+                    Color.FromArgb(11, 12, 18)))
+                {
+                    g.FillPath(bg, path);
+                }
+
+                Region oldClip = g.Clip;
+                g.SetClip(path, CombineMode.Intersect);
+
+                using (LinearGradientBrush aura = new LinearGradientBrush(
+                    new PointF(0, 0), new PointF(0, Math.Min(96, h)),
+                    Color.FromArgb(38, accentAura.R, accentAura.G, accentAura.B),
+                    Color.FromArgb(0, accentAura.R, accentAura.G, accentAura.B)))
+                {
+                    g.FillRectangle(aura, 0, 0, w, Math.Min(96, h));
+                }
+
+                using (LinearGradientBrush sheen = new LinearGradientBrush(
+                    new PointF(0, 0), new PointF(w, 0),
+                    Color.FromArgb(0, 255, 255, 255),
+                    Color.FromArgb(60, 255, 255, 255)))
+                {
+                    ColorBlend cb = new ColorBlend(3);
+                    cb.Colors = new Color[]
+                    {
+                        Color.FromArgb(0, 255, 255, 255),
+                        Color.FromArgb(85, 255, 255, 255),
+                        Color.FromArgb(0, 255, 255, 255)
+                    };
+                    cb.Positions = new float[] { 0f, 0.5f, 1f };
+                    sheen.InterpolationColors = cb;
+                    using (Pen topGlow = new Pen(sheen, 1.4f))
+                    {
+                        g.DrawLine(topGlow, radius, 1.5f, w - radius, 1.5f);
+                    }
+                }
+
+                g.Clip = oldClip;
+
+                using (Pen bdr = new Pen(borderColor, 1.2f))
+                {
+                    g.DrawPath(bdr, path);
+                }
+            }
+        }
+
+        public static bool TryParseHexColor(string text, out Color color)
+        {
+            color = Color.Empty;
+            if (string.IsNullOrEmpty(text)) return false;
+            string s = text.Trim();
+            if (!s.StartsWith("#", StringComparison.Ordinal)) return false;
+            string hex = s.Substring(1);
+            if (hex.Length == 3)
+            {
+                hex = new string(new char[] { hex[0], hex[0], hex[1], hex[1], hex[2], hex[2] });
+            }
+            if (hex.Length != 6 && hex.Length != 8) return false;
+            int val;
+            if (!int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out val)) return false;
+            if (hex.Length == 6)
+            {
+                color = Color.FromArgb(255, (val >> 16) & 0xFF, (val >> 8) & 0xFF, val & 0xFF);
+            }
+            else
+            {
+                color = Color.FromArgb((val >> 24) & 0xFF, (val >> 16) & 0xFF, (val >> 8) & 0xFF, val & 0xFF);
+            }
+            return true;
+        }
+    }
+
+    internal class SmoothPanel : Panel
+    {
+        public SmoothPanel()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+        }
+    }
+
+    internal class PillButton : Control
+    {
+        public Color FillColor;
+        public Color HoverFillColor;
+        public Color BorderColor;
+        public Color TextColor;
+        public int CornerRadius;
+        private bool _hovered;
+
+        public PillButton()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            CornerRadius = 11;
+            FillColor = Color.FromArgb(34, 34, 42);
+            HoverFillColor = Color.FromArgb(48, 48, 60);
+            BorderColor = Color.FromArgb(62, 62, 74);
+            TextColor = Color.FromArgb(236, 236, 244);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            Color bg = _hovered ? HoverFillColor : FillColor;
+            GraphicsHelper.FillAndStrokeRounded(g, 0.5f, 0.5f, Width - 1.5f, Height - 1.5f, CornerRadius, bg, BorderColor, 1f);
+
+            TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.RightToLeft | TextFormatFlags.SingleLine;
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(2, 0, Width - 4, Height), TextColor, flags);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Artistic & Realistic Living Eye Renderer (10 Exclusive Species in v5.0!)
+    // -----------------------------------------------------------------------
+
+    public static class EyeRenderer
+    {
+        public static readonly KeyValuePair<string, string>[] Shapes = new KeyValuePair<string, string>[]
+        {
+            new KeyValuePair<string, string>("cat", "قطة"),
+            new KeyValuePair<string, string>("human", "بشرية"),
+            new KeyValuePair<string, string>("sharingan", "شارينغان"),
+            new KeyValuePair<string, string>("galaxy", "مجرة"),
+            new KeyValuePair<string, string>("phoenix", "عنقاء"),
+            new KeyValuePair<string, string>("wolf", "ذئب"),
+            new KeyValuePair<string, string>("dragon", "تنين"),
+            new KeyValuePair<string, string>("owl", "بومة"),
+            new KeyValuePair<string, string>("masonic", "هرمية"),
+            new KeyValuePair<string, string>("cyber", "سايبربنك")
+        };
+
+        public static readonly KeyValuePair<string, Color>[] PresetColors = new KeyValuePair<string, Color>[]
+        {
+            new KeyValuePair<string, Color>("زمردي", Color.FromArgb(48, 209, 88)),
+            new KeyValuePair<string, Color>("سماوي", Color.FromArgb(56, 189, 248)),
+            new KeyValuePair<string, Color>("ذهبي", Color.FromArgb(245, 158, 11)),
+            new KeyValuePair<string, Color>("قرمزي", Color.FromArgb(255, 55, 95)),
+            new KeyValuePair<string, Color>("بنفسجي", Color.FromArgb(191, 90, 242)),
+            new KeyValuePair<string, Color>("تركوازي", Color.FromArgb(6, 182, 212)),
+            new KeyValuePair<string, Color>("ثلجي", Color.FromArgb(226, 232, 240)),
+            new KeyValuePair<string, Color>("برتقالي", Color.FromArgb(255, 138, 40))
+        };
+
+        public static bool HasAmbientAnimation(string shape)
+        {
+            return shape == "sharingan" || shape == "galaxy" || shape == "phoenix" || shape == "cyber" || shape == "masonic";
+        }
+
+        public static void DrawEye(
+            Graphics g,
+            RectangleF bounds,
+            string shape,
+            Color irisColor,
+            float lookX,
+            float lookY,
+            float blink,
+            bool hovered,
+            float glowPhase,
+            float holdProgress,
+            bool isDragging,
+            bool isDropTarget)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            float cx = bounds.X + bounds.Width / 2f;
+            float cy = bounds.Y + bounds.Height / 2f;
+            float pulse = (float)(0.5 + 0.5 * Math.Sin(glowPhase));
+
+            float fitScale = Math.Min(bounds.Width / 58f, bounds.Height / 30f);
+            GraphicsState savedState = g.Save();
+            float pressBoost = isDragging ? 0.08f : (isDropTarget ? 0.10f : (holdProgress * 0.06f));
+            float scale = (0.64f + pressBoost) * fitScale;
+            g.TranslateTransform(cx, cy);
+            g.ScaleTransform(scale, scale);
+            g.TranslateTransform(-cx, -cy);
+            {
+                if (shape == "cat") DrawCatFurAndWhiskers(g, cx, cy);
+                else if (shape == "wolf") DrawWolfFur(g, cx, cy);
+                else if (shape == "dragon") DrawDragonScales(g, cx, cy, irisColor);
+                else if (shape == "owl") DrawOwlFeathers(g, cx, cy);
+                else if (shape == "masonic") DrawMasonicPyramid(g, cx, cy, pulse);
+                else if (shape == "cyber") DrawCyberHousing(g, cx, cy, irisColor, pulse);
+                else if (shape == "phoenix") DrawPhoenixFlames(g, cx, cy, irisColor, pulse);
+                else if (shape == "galaxy") DrawGalaxyHalo(g, cx, cy, irisColor, glowPhase);
+                else DrawHumanEyelidCrease(g, cx, cy);
+
+                float eyeW = 42f;
+                float eyeH = 20f;
+                if (shape == "cat") { eyeW = 42f; eyeH = 21f; }
+                else if (shape == "wolf") { eyeW = 44f; eyeH = 18f; }
+                else if (shape == "dragon") { eyeW = 44f; eyeH = 19f; }
+                else if (shape == "owl") { eyeW = 28f; eyeH = 26f; }
+                else if (shape == "masonic") { eyeW = 28f; eyeH = 14f; }
+                else if (shape == "cyber") { eyeW = 40f; eyeH = 20f; }
+                else if (shape == "sharingan") { eyeW = 42f; eyeH = 21f; }
+                else if (shape == "galaxy") { eyeW = 42f; eyeH = 22f; }
+                else if (shape == "phoenix") { eyeW = 44f; eyeH = 20f; }
+
+                float openFactor = Math.Max(0.03f, 1f - blink);
+                float curH = eyeH * openFactor;
+
+                if (curH < 2.2f)
+                {
+                    Color lidCol = shape == "masonic" ? Color.FromArgb(245, 200, 80)
+                        : ((shape == "cyber" || shape == "phoenix" || shape == "galaxy") ? irisColor : Color.FromArgb(215, 222, 234));
+                    using (Pen closedLid = new Pen(lidCol, 2.0f))
+                    {
+                        closedLid.StartCap = LineCap.Round;
+                        closedLid.EndCap = LineCap.Round;
+                        g.DrawBezier(closedLid, cx - eyeW / 2f, cy, cx - eyeW / 4f, cy + 3.5f, cx + eyeW / 4f, cy + 3.5f, cx + eyeW / 2f, cy);
+                    }
+                }
+                else using (GraphicsPath eyeContour = CreateEyeContour(shape, cx, cy, eyeW, curH))
+                {
+                    DrawSclera(g, eyeContour, shape, cx, cy, eyeW, curH);
+
+                    Region eyeOldClip = g.Clip;
+                    g.SetClip(eyeContour, CombineMode.Intersect);
+
+                    float maxOffX = eyeW * 0.24f;
+                    float maxOffY = Math.Max(2.5f, eyeH * 0.20f);
+                    float ix = cx + lookX * maxOffX;
+                    float iy = cy + lookY * maxOffY;
+
+                    float irisR = 8.4f;
+                    if (shape == "cat" || shape == "sharingan" || shape == "galaxy") irisR = 9.5f;
+                    else if (shape == "owl") irisR = 10.6f;
+                    else if (shape == "masonic") irisR = 5.6f;
+                    else if (shape == "wolf" || shape == "dragon" || shape == "phoenix") irisR = 8.9f;
+                    if (hovered || isDropTarget) irisR += 0.7f;
+
+                    DrawDetailedIris(g, shape, ix, iy, irisR, irisColor, hovered, glowPhase);
+
+                    using (LinearGradientBrush lidShadow = new LinearGradientBrush(
+                        new PointF(cx, cy - curH / 2f - 2f),
+                        new PointF(cx, cy - curH / 2f + 7f),
+                        Color.FromArgb(145, 5, 5, 10),
+                        Color.FromArgb(0, 5, 5, 10)))
+                    {
+                        g.FillRectangle(lidShadow, cx - eyeW, cy - curH / 2f - 2f, eyeW * 2f, 9f);
+                    }
+
+                    using (SolidBrush glint1 = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
+                    {
+                        g.FillEllipse(glint1, ix + irisR * 0.22f, iy - irisR * 0.52f, 3.2f, 2.8f);
+                    }
+                    using (SolidBrush glint2 = new SolidBrush(Color.FromArgb(140, 255, 255, 255)))
+                    {
+                        g.FillEllipse(glint2, ix - irisR * 0.45f, iy + irisR * 0.28f, 1.8f, 1.8f);
+                    }
+
+                    g.Clip = eyeOldClip;
+
+                    DrawEyelidAndLashes(g, eyeContour, shape, cx, cy, eyeW, curH, blink, irisColor);
+                }
+            }
+            g.Restore(savedState);
+
+            if (isDropTarget)
+            {
+                using (Pen dropPen = new Pen(Color.FromArgb(230, 6, 182, 212), 2.4f))
+                {
+                    dropPen.DashStyle = DashStyle.Dash;
+                    g.DrawEllipse(dropPen, bounds.X + 2f, bounds.Y + 1f, bounds.Width - 4f, bounds.Height - 2f);
+                }
+            }
+            else if (isDragging)
+            {
+                using (Pen dragPen = new Pen(irisColor, 2.0f))
+                {
+                    dragPen.DashStyle = DashStyle.Dot;
+                    g.DrawEllipse(dragPen, bounds.X + 3f, bounds.Y + 1.5f, bounds.Width - 6f, bounds.Height - 3f);
+                }
+            }
+            else if (holdProgress > 0.02f)
+            {
+                float sweep = Math.Min(360f, holdProgress * 360f);
+                using (Pen trackPen = new Pen(Color.FromArgb(140, 255, 255, 255), 1.6f))
+                using (Pen progPen = new Pen(irisColor, 2.3f))
+                {
+                    progPen.StartCap = LineCap.Round;
+                    progPen.EndCap = LineCap.Round;
+                    RectangleF arcRect = new RectangleF(bounds.X + 4f, bounds.Y + 2f, bounds.Width - 8f, bounds.Height - 4f);
+                    g.DrawEllipse(trackPen, arcRect);
+                    g.DrawArc(progPen, arcRect, -90f, sweep);
+                }
+            }
+        }
+
+        private static void DrawSclera(Graphics g, GraphicsPath contour, string shape, float cx, float cy, float w, float h)
+        {
+            Color centerCol = Color.FromArgb(242, 244, 248);
+            Color edgeCol = Color.FromArgb(175, 182, 196);
+
+            if (shape == "cat")
+            {
+                centerCol = Color.FromArgb(236, 242, 224);
+                edgeCol = Color.FromArgb(148, 162, 134);
+            }
+            else if (shape == "wolf")
+            {
+                centerCol = Color.FromArgb(58, 52, 46);
+                edgeCol = Color.FromArgb(20, 18, 18);
+            }
+            else if (shape == "dragon")
+            {
+                centerCol = Color.FromArgb(72, 24, 16);
+                edgeCol = Color.FromArgb(22, 8, 8);
+            }
+            else if (shape == "cyber")
+            {
+                centerCol = Color.FromArgb(18, 32, 46);
+                edgeCol = Color.FromArgb(8, 12, 18);
+            }
+            else if (shape == "galaxy")
+            {
+                centerCol = Color.FromArgb(22, 18, 42);
+                edgeCol = Color.FromArgb(8, 7, 16);
+            }
+            else if (shape == "phoenix")
+            {
+                centerCol = Color.FromArgb(64, 30, 14);
+                edgeCol = Color.FromArgb(24, 10, 6);
+            }
+            else if (shape == "sharingan")
+            {
+                centerCol = Color.FromArgb(238, 236, 240);
+                edgeCol = Color.FromArgb(156, 152, 162);
+            }
+
+            using (PathGradientBrush pgb = new PathGradientBrush(contour))
+            {
+                pgb.CenterColor = centerCol;
+                pgb.SurroundColors = new Color[] { edgeCol };
+                g.FillPath(pgb, contour);
+            }
+
+            if (shape == "human" || shape == "cat" || shape == "sharingan")
+            {
+                using (SolidBrush tearBr = new SolidBrush(Color.FromArgb(165, 205, 120, 125)))
+                {
+                    g.FillEllipse(tearBr, cx - w / 2f + 1.2f, cy - 2.2f, 4.5f, 4.4f);
+                }
+            }
+        }
+
+        private static void DrawDetailedIris(
+            Graphics g, string shape, float ix, float iy, float r, Color irisColor, bool hovered, float phase)
+        {
+            // Special Sharingan Iris: Hypnotic crimson/custom ring + 3 orbiting Tomoe marks
+            if (shape == "sharingan")
+            {
+                using (GraphicsPath ip = new GraphicsPath())
+                {
+                    ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
+                    using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                    {
+                        pgb.CenterColor = ControlPaint.Light(irisColor, 0.22f);
+                        pgb.SurroundColors = new Color[] { ControlPaint.Dark(irisColor, 0.55f) };
+                        g.FillPath(pgb, ip);
+                    }
+                }
+
+                float orbitR = r * 0.58f;
+                using (Pen orbitPen = new Pen(Color.FromArgb(185, 12, 8, 12), 0.95f))
+                using (Pen limbalPen = new Pen(Color.FromArgb(230, 8, 6, 10), 1.7f))
+                {
+                    g.DrawEllipse(orbitPen, ix - orbitR, iy - orbitR, orbitR * 2f, orbitR * 2f);
+                    g.DrawEllipse(limbalPen, ix - r, iy - r, r * 2f, r * 2f);
+                }
+
+                // 3 Rotating Tomoe
+                using (SolidBrush tomoeBr = new SolidBrush(Color.FromArgb(240, 10, 8, 12)))
+                using (Pen tailPen = new Pen(Color.FromArgb(240, 10, 8, 12), 1.35f))
+                {
+                    tailPen.EndCap = LineCap.Round;
+                    for (int t = 0; t < 3; t++)
+                    {
+                        double a = phase * 0.85 + (t * Math.PI * 2.0 / 3.0);
+                        float tx = ix + (float)(Math.Cos(a) * orbitR);
+                        float ty = iy + (float)(Math.Sin(a) * orbitR);
+                        g.FillEllipse(tomoeBr, tx - 1.7f, ty - 1.7f, 3.4f, 3.4f);
+
+                        float tailX = ix + (float)(Math.Cos(a - 0.42) * (orbitR * 1.12f));
+                        float tailY = iy + (float)(Math.Sin(a - 0.42) * (orbitR * 1.12f));
+                        g.DrawLine(tailPen, tx, ty, tailX, tailY);
+                    }
+                }
+
+                using (SolidBrush coreBr = new SolidBrush(Color.FromArgb(10, 8, 12)))
+                {
+                    g.FillEllipse(coreBr, ix - 2.3f, iy - 2.3f, 4.6f, 4.6f);
+                }
+                return;
+            }
+
+            // Special Cosmic Galaxy Iris: Swirling nebula & orbiting starlight
+            if (shape == "galaxy")
+            {
+                using (GraphicsPath ip = new GraphicsPath())
+                {
+                    ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
+                    using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                    {
+                        pgb.CenterColor = Color.FromArgb(255, Math.Min(255, irisColor.R + 60), Math.Min(255, irisColor.G + 40), 255);
+                        pgb.SurroundColors = new Color[] { Color.FromArgb(255, 22, 14, 48) };
+                        g.FillPath(pgb, ip);
+                    }
+                }
+
+                using (Pen armPen = new Pen(Color.FromArgb(145, irisColor), 1.25f))
+                using (SolidBrush starBr = new SolidBrush(Color.FromArgb(230, 255, 255, 255)))
+                {
+                    for (int s = 0; s < 4; s++)
+                    {
+                        float startDeg = (float)((phase * 38.0) + s * 90.0);
+                        g.DrawArc(armPen, ix - r * 0.72f, iy - r * 0.72f, r * 1.44f, r * 1.44f, startDeg, 58f);
+
+                        double sa = phase * 0.6 + s * 1.57;
+                        float sx = ix + (float)(Math.Cos(sa) * r * 0.56f);
+                        float sy = iy + (float)(Math.Sin(sa) * r * 0.56f);
+                        g.FillEllipse(starBr, sx - 0.9f, sy - 0.9f, 1.8f, 1.8f);
+                    }
+                }
+
+                using (Pen limbal = new Pen(Color.FromArgb(190, irisColor), 1.2f))
+                using (SolidBrush blackHole = new SolidBrush(Color.FromArgb(6, 5, 14)))
+                {
+                    g.DrawEllipse(limbal, ix - r, iy - r, r * 2f, r * 2f);
+                    g.FillEllipse(blackHole, ix - 3.0f, iy - 3.0f, 6.0f, 6.0f);
+                }
+                return;
+            }
+
+            // Standard & Phoenix Multi-Layered Radial Iris
+            using (GraphicsPath ip = new GraphicsPath())
+            {
+                ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
+                using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                {
+                    pgb.CenterColor = shape == "phoenix"
+                        ? Color.FromArgb(255, 255, 238, 130)
+                        : ControlPaint.Light(irisColor, 0.35f);
+                    pgb.SurroundColors = new Color[]
+                    {
+                        shape == "phoenix" ? irisColor : ControlPaint.Dark(irisColor, 0.52f)
+                    };
+                    g.FillPath(pgb, ip);
+                }
+            }
+
+            int spokes = (shape == "cyber") ? 12 : 24;
+            using (Pen fiberLight = new Pen(Color.FromArgb(shape == "phoenix" ? 130 : 80, 255, 255, 220), 0.75f))
+            using (Pen fiberDark = new Pen(Color.FromArgb(75, 10, 10, 16), 0.7f))
+            {
+                for (int i = 0; i < spokes; i++)
+                {
+                    double ang = (i * Math.PI * 2.0) / spokes + ((shape == "cyber" || shape == "phoenix") ? phase * 0.35 : 0.0);
+                    float r1 = r * 0.28f;
+                    float r2 = r * 0.92f;
+                    float x1 = ix + (float)(Math.Cos(ang) * r1);
+                    float y1 = iy + (float)(Math.Sin(ang) * r1);
+                    float x2 = ix + (float)(Math.Cos(ang) * r2);
+                    float y2 = iy + (float)(Math.Sin(ang) * r2);
+                    g.DrawLine((i % 2 == 0) ? fiberLight : fiberDark, x1, y1, x2, y2);
+                }
+            }
+
+            if (shape == "human" || shape == "cat" || shape == "wolf")
+            {
+                using (Pen colPen = new Pen(Color.FromArgb(95, 255, 215, 110), 1.2f))
+                {
+                    g.DrawEllipse(colPen, ix - r * 0.52f, iy - r * 0.52f, r * 1.04f, r * 1.04f);
+                }
+            }
+
+            using (Pen limbal = new Pen(Color.FromArgb(195, 6, 8, 12), 1.5f))
+            {
+                g.DrawEllipse(limbal, ix - r, iy - r, r * 2f, r * 2f);
+            }
+
+            if (shape == "cat" || shape == "dragon" || shape == "phoenix")
+            {
+                float slitW = shape == "dragon" ? 2.8f : (shape == "phoenix" ? 3.2f : (hovered ? 4.2f : 2.6f));
+                float slitH = r * 1.82f;
+                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(6, 6, 10)))
+                {
+                    g.FillEllipse(pBr, ix - slitW / 2f, iy - slitH / 2f, slitW, slitH);
+                }
+                if (shape == "dragon" || shape == "phoenix")
+                {
+                    using (Pen emberPen = new Pen(Color.FromArgb(200, 255, 220, 95), 0.95f))
+                    {
+                        g.DrawEllipse(emberPen, ix - slitW / 2f, iy - slitH / 2f, slitW, slitH);
+                    }
+                }
+            }
+            else if (shape == "cyber")
+            {
+                using (Pen hud = new Pen(Color.FromArgb(215, Color.White), 0.9f))
+                {
+                    g.DrawEllipse(hud, ix - r * 0.65f, iy - r * 0.65f, r * 1.3f, r * 1.3f);
+                    g.DrawLine(hud, ix - r, iy, ix - 3.5f, iy);
+                    g.DrawLine(hud, ix + 3.5f, iy, ix + r, iy);
+                }
+                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(5, 10, 18)))
+                {
+                    g.FillEllipse(pBr, ix - 2.8f, iy - 2.8f, 5.6f, 5.6f);
+                }
+            }
+            else
+            {
+                float pr = shape == "owl" ? 5.2f : (shape == "masonic" ? 2.5f : (hovered ? 3.9f : 3.3f));
+                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(6, 6, 10)))
+                {
+                    g.FillEllipse(pBr, ix - pr, iy - pr, pr * 2f, pr * 2f);
+                }
+            }
+        }
+
+        private static void DrawPhoenixFlames(Graphics g, float cx, float cy, Color accent, float pulse)
+        {
+            int a1 = (int)(130 + 65 * pulse);
+            using (Pen flameOuter = new Pen(Color.FromArgb(a1, accent), 1.6f))
+            using (Pen flameGold = new Pen(Color.FromArgb(165, 255, 215, 90), 1.1f))
+            {
+                flameOuter.EndCap = LineCap.Round;
+                flameGold.EndCap = LineCap.Round;
+
+                // Sweeping fiery wing plumes left & right
+                for (int i = 0; i < 4; i++)
+                {
+                    float dy = -6f + i * 3.8f;
+                    float span = 26f + (3 - i) * 4.5f;
+                    g.DrawBezier(flameOuter, cx + 16f, cy + dy * 0.4f, cx + 22f, cy + dy - 4f, cx + span - 4f, cy + dy - 6f, cx + span, cy + dy - 8f);
+                    g.DrawBezier(flameOuter, cx - 16f, cy + dy * 0.4f, cx - 22f, cy + dy - 4f, cx - span + 4f, cy + dy - 6f, cx - span, cy + dy - 8f);
+                }
+                g.DrawBezier(flameGold, cx - 12f, cy - 11f, cx - 4f, cy - 19f, cx + 4f, cy - 19f, cx + 12f, cy - 11f);
+            }
+        }
+
+        private static void DrawGalaxyHalo(Graphics g, float cx, float cy, Color accent, float phase)
+        {
+            using (Pen orbit = new Pen(Color.FromArgb(85, accent), 1.0f))
+            using (SolidBrush star = new SolidBrush(Color.FromArgb(190, 235, 245, 255)))
+            {
+                g.DrawEllipse(orbit, cx - 32f, cy - 14f, 64f, 28f);
+                for (int i = 0; i < 4; i++)
+                {
+                    double a = phase * 0.5 + i * (Math.PI / 2.0);
+                    float sx = cx + (float)(Math.Cos(a) * 32.0);
+                    float sy = cy + (float)(Math.Sin(a) * 14.0);
+                    g.FillEllipse(star, sx - 1.4f, sy - 1.4f, 2.8f, 2.8f);
+                }
+            }
+        }
+
+        private static void DrawCatFurAndWhiskers(Graphics g, float cx, float cy)
+        {
+            Color furBase = Color.FromArgb(95, 155, 142, 130);
+            Color furLight = Color.FromArgb(115, 205, 192, 175);
+            using (Pen pDark = new Pen(furBase, 1.3f))
+            using (Pen pLight = new Pen(furLight, 1.0f))
+            {
+                pDark.StartCap = LineCap.Round; pDark.EndCap = LineCap.Round;
+                pLight.StartCap = LineCap.Round; pLight.EndCap = LineCap.Round;
+
+                for (int i = -7; i <= 7; i++)
+                {
+                    float x = cx + i * 4.8f;
+                    float arcY = cy - 11f - (float)Math.Cos(i * 0.22) * 3.5f;
+                    float tilt = i * 0.85f;
+                    g.DrawLine((i % 2 == 0) ? pDark : pLight, x, arcY + 4f, x + tilt, arcY - 4.5f);
+
+                    float lowY = cy + 11f + (float)Math.Cos(i * 0.22) * 2.5f;
+                    g.DrawLine(pDark, x, lowY - 2f, x + tilt * 0.7f, lowY + 4f);
+                }
+
+                using (Pen whisker = new Pen(Color.FromArgb(145, 230, 226, 218), 0.85f))
+                {
+                    g.DrawBezier(whisker, cx + 19f, cy - 8f, cx + 27f, cy - 13f, cx + 34f, cy - 14f, cx + 41f, cy - 11f);
+                    g.DrawBezier(whisker, cx + 21f, cy - 4f, cx + 29f, cy - 7f, cx + 36f, cy - 7f, cx + 43f, cy - 4f);
+                    g.DrawBezier(whisker, cx - 19f, cy - 8f, cx - 27f, cy - 13f, cx - 34f, cy - 14f, cx - 41f, cy - 11f);
+                }
+            }
+        }
+
+        private static void DrawWolfFur(Graphics g, float cx, float cy)
+        {
+            using (Pen fur1 = new Pen(Color.FromArgb(115, 138, 148, 162), 1.5f))
+            using (Pen fur2 = new Pen(Color.FromArgb(95, 200, 210, 224), 1.0f))
+            {
+                fur1.EndCap = LineCap.Round; fur2.EndCap = LineCap.Round;
+                for (int i = -8; i <= 8; i++)
+                {
+                    float x = cx + i * 4.5f;
+                    float yTop = cy - 11f - (float)Math.Abs(i) * 0.3f;
+                    g.DrawLine((i % 2 == 0) ? fur1 : fur2, x, yTop + 3f, x + i * 1.1f, yTop - 6f);
+                    g.DrawLine(fur1, x, cy + 10f, x + i * 0.8f, cy + 16f);
+                }
+            }
+        }
+
+        private static void DrawDragonScales(Graphics g, float cx, float cy, Color accent)
+        {
+            using (Pen scalePen = new Pen(Color.FromArgb(115, accent), 1.0f))
+            using (SolidBrush scaleFill = new SolidBrush(Color.FromArgb(45, accent)))
+            {
+                for (int i = -4; i <= 4; i++)
+                {
+                    float sx = cx + i * 9f - 4f;
+                    g.FillEllipse(scaleFill, sx, cy - 18f, 9f, 7f);
+                    g.DrawArc(scalePen, sx, cy - 18f, 9f, 7f, 0, 180);
+
+                    g.FillEllipse(scaleFill, sx + 2f, cy + 11f, 9f, 7f);
+                    g.DrawArc(scalePen, sx + 2f, cy + 11f, 9f, 7f, 180, 180);
+                }
+            }
+        }
+
+        private static void DrawOwlFeathers(Graphics g, float cx, float cy)
+        {
+            using (Pen feather1 = new Pen(Color.FromArgb(115, 186, 154, 114), 1.3f))
+            using (Pen feather2 = new Pen(Color.FromArgb(100, 232, 214, 184), 0.9f))
+            {
+                for (int a = 0; a < 24; a++)
+                {
+                    double rad = (a * Math.PI * 2.0) / 24.0;
+                    float x1 = cx + (float)(Math.Cos(rad) * 14.0);
+                    float y1 = cy + (float)(Math.Sin(rad) * 12.5);
+                    float x2 = cx + (float)(Math.Cos(rad) * 23.0);
+                    float y2 = cy + (float)(Math.Sin(rad) * 18.5);
+                    g.DrawLine((a % 2 == 0) ? feather1 : feather2, x1, y1, x2, y2);
+                }
+            }
+        }
+
+        private static void DrawHumanEyelidCrease(Graphics g, float cx, float cy)
+        {
+            using (Pen crease = new Pen(Color.FromArgb(85, 200, 175, 165), 1.1f))
+            {
+                g.DrawBezier(crease, cx - 22f, cy - 3f, cx - 10f, cy - 16f, cx + 10f, cy - 16f, cx + 22f, cy - 3f);
+            }
+        }
+
+        private static void DrawMasonicPyramid(Graphics g, float cx, float cy, float pulse)
+        {
+            int rayAlpha = (int)(55 + 45 * pulse);
+            using (Pen rayPen = new Pen(Color.FromArgb(rayAlpha, 245, 200, 80), 1.0f))
+            {
+                for (int a = 0; a < 16; a++)
+                {
+                    double rad = (a * Math.PI * 2.0) / 16.0;
+                    float x1 = cx + (float)(Math.Cos(rad) * 14.0);
+                    float y1 = cy + (float)(Math.Sin(rad) * 10.0);
+                    float x2 = cx + (float)(Math.Cos(rad) * 34.0);
+                    float y2 = cy + (float)(Math.Sin(rad) * 18.0);
+                    g.DrawLine(rayPen, x1, y1, x2, y2);
+                }
+            }
+
+            PointF[] tri = new PointF[]
+            {
+                new PointF(cx, cy - 16.5f),
+                new PointF(cx - 25f, cy + 15.5f),
+                new PointF(cx + 25f, cy + 15.5f)
+            };
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb(42, 245, 200, 80)))
+            using (Pen border = new Pen(Color.FromArgb(235, 245, 200, 80), 1.5f))
+            {
+                g.FillPolygon(fill, tri);
+                g.DrawPolygon(border, tri);
+            }
+        }
+
+        private static void DrawCyberHousing(Graphics g, float cx, float cy, Color accent, float pulse)
+        {
+            int alpha = (int)(75 + 55 * pulse);
+            using (Pen trace = new Pen(Color.FromArgb(alpha, accent), 1.0f))
+            {
+                g.DrawLine(trace, cx - 42f, cy, cx - 24f, cy);
+                g.DrawLine(trace, cx + 24f, cy, cx + 42f, cy);
+                g.DrawLine(trace, cx - 36f, cy - 8f, cx - 22f, cy - 8f);
+                g.DrawLine(trace, cx + 22f, cy + 8f, cx + 36f, cy + 8f);
+            }
+        }
+
+        private static void DrawEyelidAndLashes(
+            Graphics g, GraphicsPath contour, string shape,
+            float cx, float cy, float w, float curH, float blink, Color accent)
+        {
+            Color rimColor = Color.FromArgb(20, 20, 26);
+            float rimWidth = 2.0f;
+
+            if (shape == "masonic") { rimColor = Color.FromArgb(245, 200, 80); rimWidth = 1.5f; }
+            else if (shape == "cyber" || shape == "galaxy") { rimColor = accent; rimWidth = 1.6f; }
+            else if (shape == "phoenix") { rimColor = Color.FromArgb(245, 190, 75); rimWidth = 1.8f; }
+            else if (shape == "human" || shape == "sharingan") { rimColor = Color.FromArgb(215, 20, 18, 24); rimWidth = 2.1f; }
+            else if (shape == "cat") { rimColor = Color.FromArgb(235, 12, 12, 16); rimWidth = 2.3f; }
+
+            using (Pen rim = new Pen(rimColor, rimWidth))
+            {
+                g.DrawPath(rim, contour);
+            }
+
+            using (Pen water = new Pen(Color.FromArgb(75, 240, 240, 248), 0.9f))
+            {
+                g.DrawArc(water, cx - w * 0.42f, cy - curH * 0.45f, w * 0.84f, curH * 0.9f, 15, 150);
+            }
+
+            if ((shape == "human" || shape == "cat") && blink < 0.75f)
+            {
+                int lashCount = (shape == "human") ? 9 : 7;
+                float hw = w / 2f;
+                float hh = curH / 2f;
+
+                using (Pen lashPen = new Pen(Color.FromArgb(225, 18, 18, 24), shape == "human" ? 1.25f : 1.15f))
+                {
+                    lashPen.EndCap = LineCap.Round;
+                    for (int i = 0; i < lashCount; i++)
+                    {
+                        float t = (i + 0.5f) / lashCount;
+                        float lx = cx - hw * 0.82f + t * (w * 0.82f);
+                        float arch = (float)Math.Sin(t * Math.PI);
+                        float ly = cy - hh * arch * 0.95f;
+                        float fan = (t - 0.42f) * 8.5f;
+                        float len = (shape == "human" ? 4.8f : 4.2f) + arch * 2.2f;
+
+                        g.DrawBezier(lashPen,
+                            lx, ly,
+                            lx + fan * 0.4f, ly - len * 0.6f,
+                            lx + fan * 0.85f, ly - len * 0.95f,
+                            lx + fan, ly - len);
+                    }
+                }
+
+                if (shape == "cat")
+                {
+                    using (Pen wing = new Pen(Color.FromArgb(230, 14, 14, 18), 1.9f))
+                    {
+                        wing.EndCap = LineCap.Round;
+                        g.DrawBezier(wing, cx + hw - 2f, cy, cx + hw + 3f, cy - 2f, cx + hw + 5f, cy - 5f, cx + hw + 7f, cy - 7f);
+                    }
+                }
+            }
+        }
+
+        private static GraphicsPath CreateEyeContour(string shape, float cx, float cy, float w, float h)
+        {
+            GraphicsPath path = new GraphicsPath();
+            float hw = w / 2f;
+            float hh = h / 2f;
+
+            if (shape == "owl")
+            {
+                path.AddEllipse(cx - hw, cy - hh, w, h);
+                return path;
+            }
+
+            float leftY = (shape == "wolf" || shape == "phoenix") ? cy + 2.0f : (shape == "cat" ? cy + 1.4f : cy);
+            float rightY = (shape == "wolf" || shape == "phoenix") ? cy - 2.2f : (shape == "cat" ? cy - 1.6f : cy);
+            float ctrlX = (shape == "cat" || shape == "dragon" || shape == "phoenix") ? hw * 0.44f : hw * 0.54f;
+
+            path.AddBezier(
+                cx - hw, leftY,
+                cx - ctrlX, cy - hh * 1.38f,
+                cx + ctrlX, cy - hh * 1.38f,
+                cx + hw, rightY);
+            path.AddBezier(
+                cx + hw, rightY,
+                cx + ctrlX, cy + hh * 1.34f,
+                cx - ctrlX, cy + hh * 1.34f,
+                cx - hw, leftY);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Single-Worker LIFO STA Windows Shell Thumbnail Provider (Zero Thread-Storm!)
+    // -----------------------------------------------------------------------
+
+    public static class ThumbnailProvider
+    {
+        private class ThumbJob
+        {
+            public string Path;
+            public string Category;
+            public Action OnReady;
+        }
+
+        private const int ThumbSize = 44;
+        private const int MaxCache = 800;
+        private static readonly object CacheLock = new object();
+        private static readonly Dictionary<string, Bitmap> Cache = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Queue<string> CacheOrder = new Queue<string>();
+        private static readonly Dictionary<string, Bitmap> FallbackCache = new Dictionary<string, Bitmap>();
+        private static readonly Dictionary<string, Bitmap> ColorSwatchCache = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly object QueueLock = new object();
+        private static readonly Stack<ThumbJob> JobStack = new Stack<ThumbJob>();
+        private static readonly HashSet<string> PendingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly AutoResetEvent WakeSignal = new AutoResetEvent(false);
+        private static bool _workerStarted;
+
+        private static readonly Guid ImageFactoryGuid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+
+        private static void EnsureWorkerStarted()
+        {
+            if (_workerStarted) return;
+            lock (QueueLock)
+            {
+                if (_workerStarted) return;
+                _workerStarted = true;
+                Thread worker = new Thread(WorkerLoop);
+                worker.IsBackground = true;
+                worker.Priority = ThreadPriority.BelowNormal;
+                worker.SetApartmentState(ApartmentState.STA);
+                worker.Start();
+            }
+        }
+
+        private static void WorkerLoop()
+        {
+            while (true)
+            {
+                ThumbJob job = null;
+                lock (QueueLock)
+                {
+                    if (JobStack.Count > 0)
+                    {
+                        job = JobStack.Pop();
+                    }
+                }
+
+                if (job == null)
+                {
+                    WakeSignal.WaitOne();
+                    continue;
+                }
+
+                try
+                {
+                    GetOrExtract(job.Path, job.Category);
+                }
+                catch { }
+                finally
+                {
+                    lock (QueueLock)
+                    {
+                        PendingPaths.Remove(job.Path);
+                    }
+                }
+
+                if (job.OnReady != null)
+                {
+                    try { job.OnReady(); } catch { }
+                }
+            }
+        }
+
+        public static void EnqueueRequest(string path, string category, Action onReady)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            if (TryGetCached(path) != null) return;
+
+            EnsureWorkerStarted();
+            lock (QueueLock)
+            {
+                if (PendingPaths.Contains(path)) return;
+                PendingPaths.Add(path);
+                ThumbJob j = new ThumbJob();
+                j.Path = path;
+                j.Category = category;
+                j.OnReady = onReady;
+                JobStack.Push(j);
+            }
+            WakeSignal.Set();
+        }
+
+        public static void ClearQueue()
+        {
+            lock (QueueLock)
+            {
+                JobStack.Clear();
+                PendingPaths.Clear();
+            }
+        }
+
+        public static Bitmap TryGetCached(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            lock (CacheLock)
+            {
+                Bitmap bmp;
+                if (Cache.TryGetValue(path, out bmp)) return bmp;
+            }
+            return null;
+        }
+
+        public static Bitmap GetColorSwatchBadge(string hexText)
+        {
+            lock (CacheLock)
+            {
+                Bitmap existing;
+                if (ColorSwatchCache.TryGetValue(hexText, out existing)) return existing;
+
+                Color col;
+                if (!GraphicsHelper.TryParseHexColor(hexText, out col))
+                    return GetFallbackBadge("clipboard");
+
+                Bitmap bmp = new Bitmap(ThumbSize, ThumbSize);
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    GraphicsHelper.FillAndStrokeRounded(g, 1f, 1f, ThumbSize - 3f, ThumbSize - 3f, 10f, col, Color.FromArgb(180, 255, 255, 255), 1.4f);
+                }
+                if (ColorSwatchCache.Count < 120) ColorSwatchCache[hexText] = bmp;
+                return bmp;
+            }
+        }
+
+        public static Bitmap GetFallbackBadge(string category)
+        {
+            lock (CacheLock)
+            {
+                Bitmap existing;
+                if (FallbackCache.TryGetValue(category, out existing)) return existing;
+                Bitmap created = CreateFallbackBadge(category, ThumbSize);
+                FallbackCache[category] = created;
+                return created;
+            }
+        }
+
+        public static Bitmap GetOrExtract(string path, string category)
+        {
+            Bitmap cached = TryGetCached(path);
+            if (cached != null) return cached;
+
+            Bitmap raw = null;
+            try { raw = ExtractViaShell(path, category == "apps" || category == "docs" || category == "shelf"); } catch { }
+
+            if (raw == null && (category == "apps" || category == "shelf"))
+            {
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        using (Icon ico = Icon.ExtractAssociatedIcon(path))
+                        {
+                            if (ico != null) raw = ico.ToBitmap();
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (raw == null && category == "images")
+            {
+                try
+                {
+                    using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (Image img = Image.FromStream(fs, false, false))
+                    {
+                        raw = new Bitmap(ThumbSize, ThumbSize);
+                        using (Graphics g = Graphics.FromImage(raw))
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(img, 0, 0, ThumbSize, ThumbSize);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            Bitmap styled = raw != null
+                ? CreateRoundedThumbnail(raw, ThumbSize, 10, category == "images" || category == "video")
+                : CreateFallbackBadge(category, ThumbSize);
+
+            if (raw != null) raw.Dispose();
+
+            lock (CacheLock)
+            {
+                if (!Cache.ContainsKey(path))
+                {
+                    if (CacheOrder.Count >= MaxCache)
+                    {
+                        string oldest = CacheOrder.Dequeue();
+                        Cache.Remove(oldest);
+                    }
+                    Cache[path] = styled;
+                    CacheOrder.Enqueue(path);
+                }
+            }
+            return styled;
+        }
+
+        private static Bitmap ExtractViaShell(string path, bool preferIcon)
+        {
+            bool isShellApp = path != null && path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase);
+            if (!isShellApp && !File.Exists(path) && !Directory.Exists(path)) return null;
+
+            NativeMethods.IShellItemImageFactory factory = null;
+            Guid guid = ImageFactoryGuid;
+            int hr = NativeMethods.SHCreateItemFromParsingName(path, IntPtr.Zero, ref guid, out factory);
+            if (hr != 0 || factory == null) return null;
+
+            IntPtr hBitmap = IntPtr.Zero;
+            try
+            {
+                NativeMethods.SIIGBF flags = preferIcon
+                    ? NativeMethods.SIIGBF.SIIGBF_BIGGERSIZEOK
+                    : (NativeMethods.SIIGBF.SIIGBF_BIGGERSIZEOK | NativeMethods.SIIGBF.SIIGBF_RESIZETOFIT);
+
+                hr = factory.GetImage(new NativeMethods.SIZE(ThumbSize * 2, ThumbSize * 2), flags, out hBitmap);
+                if (hr != 0 || hBitmap == IntPtr.Zero) return null;
+
+                using (Bitmap fromHbm = Image.FromHbitmap(hBitmap))
+                {
+                    return new Bitmap(fromHbm);
+                }
+            }
+            finally
+            {
+                if (hBitmap != IntPtr.Zero) NativeMethods.DeleteObject(hBitmap);
+                if (factory != null) Marshal.ReleaseComObject(factory);
+            }
+        }
+
+        private static Bitmap CreateRoundedThumbnail(Bitmap src, int size, int radius, bool coverCrop)
+        {
+            Bitmap dst = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(dst))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.Clear(Color.Transparent);
+
+                using (GraphicsPath clip = GraphicsHelper.CreateRoundedRect(0, 0, size - 1, size - 1, radius))
+                {
+                    g.SetClip(clip);
+                    if (coverCrop && src.Width > 0 && src.Height > 0)
+                    {
+                        float scale = Math.Max((float)size / src.Width, (float)size / src.Height);
+                        float dw = src.Width * scale;
+                        float dh = src.Height * scale;
+                        g.DrawImage(src, (size - dw) / 2f, (size - dh) / 2f, dw, dh);
+                    }
+                    else
+                    {
+                        using (SolidBrush bg = new SolidBrush(Color.FromArgb(40, 40, 48)))
+                        {
+                            g.FillRectangle(bg, 0, 0, size, size);
+                        }
+                        int pad = 5;
+                        g.DrawImage(src, pad, pad, size - pad * 2, size - pad * 2);
+                    }
+                    g.ResetClip();
+                    using (Pen border = new Pen(Color.FromArgb(55, 255, 255, 255), 1f))
+                    {
+                        g.DrawPath(border, clip);
+                    }
+                }
+            }
+            return dst;
+        }
+
+        private static Bitmap CreateFallbackBadge(string category, int size)
+        {
+            CategoryMeta meta = FileIndexStore.GetCategoryMeta(category);
+            Bitmap dst = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(dst))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.Clear(Color.Transparent);
+
+                GraphicsHelper.FillAndStrokeRounded(g, 0.5f, 0.5f, size - 1.5f, size - 1.5f, 10, meta.GlowBg, Color.FromArgb(110, meta.Accent), 1f);
+
+                using (Font f = new Font("Segoe UI Emoji", 13.5f, FontStyle.Regular))
+                using (SolidBrush br = new SolidBrush(meta.Accent))
+                {
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString(meta.Icon, f, br, new RectangleF(0, 0, size, size), sf);
+                }
+            }
+            return dst;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Virtualized 60fps Inertial-Scrolling Card List + Drag-Out + Keyboard Nav
+    // -----------------------------------------------------------------------
+
+    internal class VirtualCardList : Control
+    {
+        public const int ItemStride = 62;
+        public const int CardHeight = 56;
+
+        private static readonly Color ColBg = Color.FromArgb(15, 16, 22);
+        private static readonly Color ColText = Color.FromArgb(248, 248, 252);
+        private static readonly Color ColMuted = Color.FromArgb(148, 148, 164);
+
+        private List<IndexedItem> _items = new List<IndexedItem>();
+        private HashSet<string> _pinnedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private string _emptyMessage = "لا توجد عناصر مطابقة";
+        private float _scrollY;
+        private float _targetScrollY;
+        private float _scrollbarAlpha;
+        private int _hoveredIndex = -1;
+        private int _selectedIndex = -1;
+        private bool _hoveringPreviewBtn;
+
+        private Point _mouseDownPt;
+        private int _mouseDownIdx = -1;
+        private bool _dragInitiated;
+        private bool _downOnPreviewBtn;
+
+        private readonly Font _nameFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+        private readonly Font _metaFont = new Font("Segoe UI", 7.8f, FontStyle.Regular);
+        private readonly Font _badgeFont = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+        private readonly Font _emptyFont = new Font("Segoe UI", 9.8f, FontStyle.Regular);
+
+        public event Action<IndexedItem> ItemLeftClicked;
+        public event Action<IndexedItem, Point> ItemRightClicked;
+        public event Action<IndexedItem> ItemPreviewRequested;
+        public event Action<bool> DragOutStateChanged;
+
+        public VirtualCardList()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            BackColor = ColBg;
+            Cursor = Cursors.Hand;
+        }
+
+        public int SelectedIndex
+        {
+            get { return _selectedIndex; }
+        }
+
+        public IndexedItem GetSelectedOrFirstItem()
+        {
+            if (_items == null || _items.Count == 0) return null;
+            if (_selectedIndex >= 0 && _selectedIndex < _items.Count) return _items[_selectedIndex];
+            if (_hoveredIndex >= 0 && _hoveredIndex < _items.Count) return _items[_hoveredIndex];
+            return _items[0];
+        }
+
+        public void SelectRelative(int delta)
+        {
+            if (_items == null || _items.Count == 0) return;
+            int next = _selectedIndex < 0 ? 0 : (_selectedIndex + delta);
+            if (next < 0) next = 0;
+            if (next >= _items.Count) next = _items.Count - 1;
+            _selectedIndex = next;
+            EnsureVisible(_selectedIndex);
+            Invalidate();
+        }
+
+        private void EnsureVisible(int idx)
+        {
+            if (idx < 0 || idx >= _items.Count) return;
+            float top = idx * ItemStride;
+            float bot = top + CardHeight;
+            if (top < _targetScrollY)
+            {
+                _targetScrollY = Math.Max(0f, top - 4f);
+            }
+            else if (bot > _targetScrollY + Height)
+            {
+                _targetScrollY = Math.Min(MaxScroll(), bot - Height + 6f);
+            }
+            _scrollbarAlpha = 210f;
+        }
+
+        public void SetData(List<IndexedItem> items, HashSet<string> pinned, string emptyMessage, bool autoSelectFirst)
+        {
+            _items = items ?? new List<IndexedItem>();
+            _pinnedSet = pinned ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            _emptyMessage = emptyMessage;
+            _scrollY = 0f;
+            _targetScrollY = 0f;
+            _hoveredIndex = -1;
+            _selectedIndex = (autoSelectFirst && _items.Count > 0) ? 0 : -1;
+            ThumbnailProvider.ClearQueue();
+            Invalidate();
+        }
+
+        private float MaxScroll()
+        {
+            int contentH = _items.Count * ItemStride;
+            return Math.Max(0f, contentH - Height + 4f);
+        }
+
+        public bool IsAnimating()
+        {
+            return Math.Abs(_targetScrollY - _scrollY) > 0.4f || _scrollbarAlpha > 0f;
+        }
+
+        public void StepAnimation()
+        {
+            bool dirty = false;
+            float diff = _targetScrollY - _scrollY;
+            if (Math.Abs(diff) > 0.4f)
+            {
+                _scrollY += diff * 0.28f;
+                _scrollbarAlpha = 210f;
+                dirty = true;
+            }
+            else if (_scrollY != _targetScrollY)
+            {
+                _scrollY = _targetScrollY;
+                dirty = true;
+            }
+
+            if (_scrollbarAlpha > 0f && Math.Abs(diff) <= 0.4f)
+            {
+                _scrollbarAlpha = Math.Max(0f, _scrollbarAlpha - 8f);
+                dirty = true;
+            }
+
+            if (dirty) Invalidate();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            float max = MaxScroll();
+            if (max <= 0f) return;
+            float step = (e.Delta / 120f) * ItemStride * 1.35f;
+            _targetScrollY = Math.Max(0f, Math.Min(max, _targetScrollY - step));
+            _scrollbarAlpha = 220f;
+            Invalidate();
+        }
+
+        private Rectangle GetPreviewBtnRect(float cardY)
+        {
+            return new Rectangle(56, (int)cardY + 8, 25, 20);
+        }
+
+        private bool IsPreviewHit(int mx, int my, int idx)
+        {
+            if (idx < 0 || idx >= _items.Count) return false;
+            IndexedItem it = _items[idx];
+            if (it.ActionKind == CardActionKind.CalcResult ||
+                it.ActionKind == CardActionKind.SystemCommand ||
+                it.ActionKind == CardActionKind.WebUrl) return false;
+
+            float y = idx * ItemStride - _scrollY;
+            return GetPreviewBtnRect(y).Contains(mx, my);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                _mouseDownPt = e.Location;
+                _mouseDownIdx = HitTest(e.Y);
+                _dragInitiated = false;
+                _downOnPreviewBtn = IsPreviewHit(e.X, e.Y, _mouseDownIdx);
+                if (_mouseDownIdx >= 0)
+                {
+                    _selectedIndex = _mouseDownIdx;
+                    Invalidate();
+                }
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            // Native OLE File Drag-Out into any external app (WhatsApp, Chrome, Explorer, Discord!)
+            if ((e.Button & MouseButtons.Left) != 0 && _mouseDownIdx >= 0 && _mouseDownIdx < _items.Count && !_dragInitiated && !_downOnPreviewBtn)
+            {
+                if (Math.Abs(e.X - _mouseDownPt.X) > 7 || Math.Abs(e.Y - _mouseDownPt.Y) > 7)
+                {
+                    IndexedItem dragItem = _items[_mouseDownIdx];
+                    if (dragItem.ActionKind == CardActionKind.NormalFile &&
+                        !string.IsNullOrEmpty(dragItem.Path) &&
+                        !dragItem.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) &&
+                        (File.Exists(dragItem.Path) || Directory.Exists(dragItem.Path)))
+                    {
+                        _dragInitiated = true;
+                        if (DragOutStateChanged != null) DragOutStateChanged(true);
+                        try
+                        {
+                            DataObject dobj = new DataObject(DataFormats.FileDrop, new string[] { dragItem.Path });
+                            DoDragDrop(dobj, DragDropEffects.Copy | DragDropEffects.Link);
+                        }
+                        catch { }
+                        finally
+                        {
+                            if (DragOutStateChanged != null) DragOutStateChanged(false);
+                            _mouseDownIdx = -1;
+                        }
+                        return;
+                    }
+                }
+            }
+
+            int idx = HitTest(e.Y);
+            bool prevHit = IsPreviewHit(e.X, e.Y, idx);
+            if (idx != _hoveredIndex || prevHit != _hoveringPreviewBtn)
+            {
+                _hoveredIndex = idx;
+                _hoveringPreviewBtn = prevHit;
+                Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (!_dragInitiated)
+            {
+                int idx = HitTest(e.Y);
+                if (idx >= 0 && idx < _items.Count)
+                {
+                    IndexedItem it = _items[idx];
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        if (IsPreviewHit(e.X, e.Y, idx))
+                        {
+                            if (ItemPreviewRequested != null) ItemPreviewRequested(it);
+                        }
+                        else if (ItemLeftClicked != null)
+                        {
+                            ItemLeftClicked(it);
+                        }
+                    }
+                    else if (e.Button == MouseButtons.Right)
+                    {
+                        _selectedIndex = idx;
+                        Invalidate();
+                        if (ItemRightClicked != null) ItemRightClicked(it, PointToScreen(e.Location));
+                    }
+                }
+            }
+            _mouseDownIdx = -1;
+            _dragInitiated = false;
+            _downOnPreviewBtn = false;
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (_hoveredIndex != -1 || _hoveringPreviewBtn)
+            {
+                _hoveredIndex = -1;
+                _hoveringPreviewBtn = false;
+                Invalidate();
+            }
+            base.OnMouseLeave(e);
+        }
+
+        private int HitTest(int mouseY)
+        {
+            if (_items.Count == 0) return -1;
+            int idx = (int)((mouseY + _scrollY) / ItemStride);
+            if (idx < 0 || idx >= _items.Count) return -1;
+            float localY = (mouseY + _scrollY) - idx * ItemStride;
+            return localY <= CardHeight ? idx : -1;
+        }
+
+        private void RequestThumbnailAsync(IndexedItem item)
+        {
+            ThumbnailProvider.EnqueueRequest(item.Path, item.Category, delegate
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (!IsDisposed) Invalidate();
+                    });
+                }
+                catch { }
+            });
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(ColBg);
+
+            if (_items.Count == 0)
+            {
+                TextRenderer.DrawText(g, _emptyMessage, _emptyFont,
+                    new Rectangle(12, 0, Width - 24, Height), ColMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.RightToLeft | TextFormatFlags.WordBreak);
+                return;
+            }
+
+            int firstIdx = Math.Max(0, (int)(_scrollY / ItemStride) - 1);
+            int lastIdx = Math.Min(_items.Count - 1, firstIdx + (Height / ItemStride) + 3);
+            int cardW = Width - 10;
+
+            for (int i = firstIdx; i <= lastIdx; i++)
+            {
+                IndexedItem item = _items[i];
+                float y = i * ItemStride - _scrollY;
+                if (y + CardHeight < 0 || y > Height) continue;
+
+                CategoryMeta meta = FileIndexStore.GetCategoryMeta(item.Category);
+                bool hovered = (i == _hoveredIndex);
+                bool selected = (i == _selectedIndex);
+                bool activeHighlight = hovered || selected;
+                bool pinned = !string.IsNullOrEmpty(item.Path) && _pinnedSet.Contains(item.Path);
+
+                Color topFill = activeHighlight ? Color.FromArgb(46, 49, 64) : Color.FromArgb(30, 32, 42);
+                Color botFill = activeHighlight ? Color.FromArgb(34, 36, 49) : Color.FromArgb(22, 23, 30);
+                Color border = activeHighlight
+                    ? Color.FromArgb(215, meta.Accent)
+                    : (pinned ? Color.FromArgb(135, 245, 158, 11) : Color.FromArgb(48, 50, 64));
+
+                using (GraphicsPath cardPath = GraphicsHelper.CreateRoundedRect(1f, y, cardW, CardHeight, 14f))
+                using (LinearGradientBrush cardBg = new LinearGradientBrush(new PointF(0, y), new PointF(0, y + CardHeight), topFill, botFill))
+                using (Pen cardPen = new Pen(border, activeHighlight ? 1.4f : 1f))
+                {
+                    g.FillPath(cardBg, cardPath);
+                    g.DrawPath(cardPen, cardPath);
+                }
+
+                if (activeHighlight)
+                {
+                    using (GraphicsPath strip = GraphicsHelper.CreateRoundedRect(cardW - 3.5f, y + 12f, 3f, CardHeight - 24f, 1.5f))
+                    using (SolidBrush sBr = new SolidBrush(meta.Accent))
+                    {
+                        g.FillPath(sBr, strip);
+                    }
+                }
+
+                // Thumbnail resolution (Smart cards vs Disk files)
+                Bitmap thumb;
+                if (item.ActionKind == CardActionKind.ClipboardColor && !string.IsNullOrEmpty(item.ExtraPayload))
+                {
+                    thumb = ThumbnailProvider.GetColorSwatchBadge(item.ExtraPayload);
+                }
+                else if (item.ActionKind == CardActionKind.CalcResult ||
+                         item.ActionKind == CardActionKind.SystemCommand ||
+                         item.ActionKind == CardActionKind.WebUrl ||
+                         item.ActionKind == CardActionKind.ClipboardText ||
+                         item.ActionKind == CardActionKind.ClipboardLink)
+                {
+                    thumb = ThumbnailProvider.GetFallbackBadge(item.Category);
+                }
+                else
+                {
+                    thumb = ThumbnailProvider.TryGetCached(item.Path);
+                    if (thumb == null)
+                    {
+                        thumb = ThumbnailProvider.GetFallbackBadge(item.Category);
+                        RequestThumbnailAsync(item);
+                    }
+                }
+                g.DrawImage(thumb, cardW - 52f, y + 6f, 44f, 44f);
+
+                // Rank / Pin / Usage badge
+                string badgeText = pinned
+                    ? "📌"
+                    : (item.ActionKind == CardActionKind.CalcResult ? "🧮"
+                    : (item.ActionKind == CardActionKind.SystemCommand ? "⚡"
+                    : (item.ActionKind == CardActionKind.WebUrl ? "🌐"
+                    : (item.Usage > 0 ? string.Format("★ {0}", item.Usage) : string.Format("#{0}", i + 1)))));
+                Color badgeColor = pinned
+                    ? Color.FromArgb(245, 158, 11)
+                    : (item.Usage > 0 || item.ActionKind != CardActionKind.NormalFile ? meta.Accent : ColMuted);
+                Color badgeBg = pinned
+                    ? Color.FromArgb(48, 245, 158, 11)
+                    : Color.FromArgb(36, 38, 48);
+
+                GraphicsHelper.FillAndStrokeRounded(g, 9f, y + 8f, 44f, 20f, 8f, badgeBg, Color.FromArgb(75, badgeColor), 0.8f);
+                TextRenderer.DrawText(g, badgeText, _badgeFont,
+                    new Rectangle(9, (int)y + 8, 44, 20), badgeColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+                // Quick-Look Eye button when hovered/selected
+                bool canPreview = item.ActionKind != CardActionKind.CalcResult &&
+                                  item.ActionKind != CardActionKind.SystemCommand &&
+                                  item.ActionKind != CardActionKind.WebUrl;
+                int leftContentStart = 60;
+                if (activeHighlight && canPreview)
+                {
+                    Rectangle pvRect = GetPreviewBtnRect(y);
+                    bool pvHot = hovered && _hoveringPreviewBtn;
+                    Color pvBg = pvHot ? Color.FromArgb(75, meta.Accent.R, meta.Accent.G, meta.Accent.B) : Color.FromArgb(40, 42, 54);
+                    GraphicsHelper.FillAndStrokeRounded(g, pvRect.X, pvRect.Y, pvRect.Width, pvRect.Height, 7f, pvBg, Color.FromArgb(120, meta.Accent), 0.9f);
+                    TextRenderer.DrawText(g, "👁", _metaFont, pvRect, Color.White,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    leftContentStart = 86;
+                }
+
+                // Extension / Kind tag pill on bottom-left
+                string extTag = !string.IsNullOrEmpty(item.CustomExtBadge)
+                    ? item.CustomExtBadge
+                    : ((item.Path != null && item.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+                        ? "APP"
+                        : (Directory.Exists(item.Path ?? "") ? "DIR" : (Path.GetExtension(item.Path ?? "") ?? "").TrimStart('.').ToUpperInvariant()));
+                if (extTag.Length > 0 && extTag.Length <= 6)
+                {
+                    GraphicsHelper.FillAndStrokeRounded(g, 9f, y + 32f, 44f, 16f, 6f, Color.FromArgb(28, meta.Accent.R, meta.Accent.G, meta.Accent.B), Color.FromArgb(55, meta.Accent), 0.7f);
+                    TextRenderer.DrawText(g, extTag, _metaFont,
+                        new Rectangle(9, (int)y + 32, 44, 16), meta.Accent,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                }
+
+                TextRenderer.DrawText(g, item.Name ?? "", _nameFont,
+                    new Rectangle(leftContentStart, (int)y + 7, cardW - leftContentStart - 60, 22), ColText,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+
+                string sub;
+                if (!string.IsNullOrEmpty(item.CustomSubtitle))
+                {
+                    sub = item.CustomSubtitle;
+                }
+                else if (item.Path != null && item.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    sub = "تطبيق متجر ويندوز  •  تشغيل مباشر";
+                }
+                else
+                {
+                    string dir = Path.GetDirectoryName(item.Path ?? "") ?? "";
+                    if (dir.Length > 42) dir = "..." + dir.Substring(dir.Length - 39);
+                    string sizeLabel = Directory.Exists(item.Path ?? "") ? "مجلد" : FileIndexStore.FormatSize(item.Size);
+                    sub = string.Format("{0}  •  {1}", dir, sizeLabel);
+                }
+
+                TextRenderer.DrawText(g, sub, _metaFont,
+                    new Rectangle(60, (int)y + 30, cardW - 120, 18), ColMuted,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            }
+
+            float maxScroll = MaxScroll();
+            if (maxScroll > 0f && _scrollbarAlpha > 1f)
+            {
+                float ratio = (float)Height / (_items.Count * ItemStride);
+                float barH = Math.Max(26f, Height * ratio);
+                float barY = (_scrollY / maxScroll) * (Height - barH - 6f) + 3f;
+                int alpha = Math.Min(180, (int)_scrollbarAlpha);
+                using (GraphicsPath sbPath = GraphicsHelper.CreateRoundedRect(Width - 6f, barY, 4f, barH, 2f))
+                using (SolidBrush sbBrush = new SolidBrush(Color.FromArgb(alpha, 180, 185, 200)))
+                {
+                    g.FillPath(sbBrush, sbPath);
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // System Monitor: Game Mode + CPU >= 30% Auto-Pause Guard + RAM Telemetry
+    // -----------------------------------------------------------------------
+
+    public class SystemMonitor
+    {
+        public const double CpuPauseThreshold = 30.0;
+        public const double CpuResumeThreshold = 25.0;
+
+        private static readonly string[] GamePathMarkers = new string[]
+        {
+            "steamapps\\common", "epic games", "riot games", "rockstar games",
+            "ubisoft game launcher\\games", "ea games", "origin games",
+            "xboxgames", "gog games", "battle.net"
+        };
+
+        private static readonly string[] GameExeKeywords = new string[]
+        {
+            "gta5", "gtav", "rdr2", "valorant", "cs2", "csgo", "fortnite",
+            "minecraft", "eldenring", "cyberpunk", "pubg", "tslgame",
+            "overwatch", "apex", "r5apex", "dota2", "league of legends",
+            "rocketleague", "fc24", "fc25", "fc26", "fifa", "cod", "warzone",
+            "genshinimpact", "robloxplayer", "forzahorizon"
+        };
+
+        private static readonly HashSet<string> NonGameFullscreenExes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "explorer.exe", "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe",
+            "opera.exe", "vlc.exe", "mpv.exe", "wmplayer.exe", "video.ui.exe",
+            "photos.exe", "code.exe", "windowsterminal.exe", "cmd.exe",
+            "powershell.exe", "mstsc.exe", "eyedock.exe"
+        };
+
+        private bool _hasPrevCpu;
+        private ulong _prevIdle;
+        private ulong _prevKernel;
+        private ulong _prevUser;
+        private int _coolStreak;
+        private readonly uint _selfPid;
+
+        public bool IsPaused { get; private set; }
+        public double LastCpuPercent { get; private set; }
+        public int LastRamPercent { get; private set; }
+
+        public SystemMonitor()
+        {
+            _selfPid = (uint)Process.GetCurrentProcess().Id;
+            ReadRamPercent();
+        }
+
+        public int ReadRamPercent()
+        {
+            try
+            {
+                NativeMethods.MEMORYSTATUSEX mem = new NativeMethods.MEMORYSTATUSEX();
+                if (NativeMethods.GlobalMemoryStatusEx(mem))
+                {
+                    LastRamPercent = (int)mem.dwMemoryLoad;
+                    return LastRamPercent;
+                }
+            }
+            catch { }
+            return LastRamPercent;
+        }
+
+        public double ReadCpuPercent()
+        {
+            NativeMethods.FILETIME idleFt, kernelFt, userFt;
+            if (!NativeMethods.GetSystemTimes(out idleFt, out kernelFt, out userFt)) return 0.0;
+
+            ulong idle = idleFt.ToUInt64();
+            ulong kernel = kernelFt.ToUInt64();
+            ulong user = userFt.ToUInt64();
+
+            if (!_hasPrevCpu)
+            {
+                _prevIdle = idle; _prevKernel = kernel; _prevUser = user;
+                _hasPrevCpu = true;
+                return 0.0;
+            }
+
+            ulong idleDelta = idle >= _prevIdle ? (idle - _prevIdle) : 0;
+            ulong kernelDelta = kernel >= _prevKernel ? (kernel - _prevKernel) : 0;
+            ulong userDelta = user >= _prevUser ? (user - _prevUser) : 0;
+
+            _prevIdle = idle; _prevKernel = kernel; _prevUser = user;
+
+            ulong total = kernelDelta + userDelta;
+            if (total == 0) return 0.0;
+
+            ulong busy = total > idleDelta ? (total - idleDelta) : 0;
+            double pct = Math.Min(100.0, (busy * 100.0) / total);
+            LastCpuPercent = pct;
+            return pct;
+        }
+
+        private bool IsGameProcessPath(string exePath)
+        {
+            if (string.IsNullOrEmpty(exePath)) return false;
+            string low = exePath.ToLowerInvariant().Replace('/', '\\');
+            string exeName = Path.GetFileName(low);
+            if (NonGameFullscreenExes.Contains(exeName)) return false;
+
+            for (int i = 0; i < GamePathMarkers.Length; i++)
+            {
+                if (low.IndexOf(GamePathMarkers[i], StringComparison.Ordinal) >= 0) return true;
+            }
+
+            string stem = Path.GetFileNameWithoutExtension(exeName);
+            for (int i = 0; i < GameExeKeywords.Length; i++)
+            {
+                if (stem.IndexOf(GameExeKeywords[i], StringComparison.Ordinal) >= 0) return true;
+            }
+            return false;
+        }
+
+        private string GetForegroundExePath(out IntPtr hwnd)
+        {
+            hwnd = NativeMethods.GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return "";
+
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
+            if (pid == 0 || pid == _selfPid) return "";
+
+            IntPtr handle = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (handle == IntPtr.Zero) return "";
+
+            try
+            {
+                uint size = 1024;
+                StringBuilder sb = new StringBuilder((int)size);
+                return NativeMethods.QueryFullProcessImageName(handle, 0, sb, ref size) ? sb.ToString() : "";
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(handle);
+            }
+        }
+
+        private bool IsWindowFullscreen(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            StringBuilder cls = new StringBuilder(64);
+            NativeMethods.GetClassName(hwnd, cls, cls.Capacity);
+            string clsName = cls.ToString();
+            if (clsName == "Progman" || clsName == "WorkerW" ||
+                clsName == "Shell_TrayWnd" || clsName == "Shell_SecondaryTrayWnd") return false;
+
+            NativeMethods.RECT rect;
+            if (!NativeMethods.GetWindowRect(hwnd, out rect)) return false;
+
+            IntPtr mon = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            if (mon == IntPtr.Zero) return false;
+
+            NativeMethods.MONITORINFO mi = new NativeMethods.MONITORINFO();
+            mi.cbSize = (uint)Marshal.SizeOf(typeof(NativeMethods.MONITORINFO));
+            if (!NativeMethods.GetMonitorInfo(mon, ref mi)) return false;
+
+            NativeMethods.RECT mr = mi.rcMonitor;
+            return rect.Left <= mr.Left + 2 && rect.Top <= mr.Top + 2 &&
+                   rect.Right >= mr.Right - 2 && rect.Bottom >= mr.Bottom - 2;
+        }
+
+        public bool IsGameRunning()
+        {
+            try
+            {
+                int state;
+                if (NativeMethods.SHQueryUserNotificationState(out state) == 0 &&
+                    state == NativeMethods.QUNS_RUNNING_D3D_FULL_SCREEN) return true;
+            }
+            catch { }
+
+            try
+            {
+                IntPtr hwnd;
+                string exePath = GetForegroundExePath(out hwnd);
+                if (string.IsNullOrEmpty(exePath)) return false;
+                if (IsGameProcessPath(exePath)) return true;
+
+                string exeName = Path.GetFileName(exePath);
+                if (!NonGameFullscreenExes.Contains(exeName) && IsWindowFullscreen(hwnd)) return true;
+            }
+            catch { }
+
+            return false;
+        }
+
+        public bool Evaluate()
+        {
+            double cpu = ReadCpuPercent();
+            ReadRamPercent();
+            bool game = IsGameRunning();
+
+            if (game || cpu >= CpuPauseThreshold)
+            {
+                IsPaused = true;
+                _coolStreak = 0;
+                return true;
+            }
+
+            if (IsPaused)
+            {
+                if (cpu < CpuResumeThreshold)
+                {
+                    _coolStreak++;
+                    if (_coolStreak >= 2)
+                    {
+                        IsPaused = false;
+                        _coolStreak = 0;
+                    }
+                }
+                else
+                {
+                    _coolStreak = 0;
+                }
+            }
+
+            return IsPaused;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Smart High-Accuracy Drive Scanner + Live FileSystemWatcher + Shelf + Clipboard Vault
+    // -----------------------------------------------------------------------
+
+    public class FileIndexStore
+    {
+        private const long MinImageBytesDeepScan = 35 * 1024;
+        private const long MinImageBytesLive = 3 * 1024;
+        private const int MaxItemsPerCategory = 1500;
+        private const int MaxClipboardEntries = 65;
+
+        public static readonly CategoryMeta[] Categories = new CategoryMeta[]
+        {
+            new CategoryMeta("apps", "التطبيقات", "⚡", Color.FromArgb(10, 132, 255), Color.FromArgb(20, 38, 66)),
+            new CategoryMeta("images", "صور", "🖼", Color.FromArgb(191, 90, 242), Color.FromArgb(50, 24, 66)),
+            new CategoryMeta("video", "فيديو", "🎬", Color.FromArgb(255, 55, 95), Color.FromArgb(64, 22, 36)),
+            new CategoryMeta("audio", "صوت", "🎵", Color.FromArgb(48, 209, 88), Color.FromArgb(18, 52, 32)),
+            new CategoryMeta("docs", "ملفات", "📄", Color.FromArgb(255, 159, 10), Color.FromArgb(62, 40, 14)),
+            new CategoryMeta("shelf", "الرف", "🧲", Color.FromArgb(6, 182, 212), Color.FromArgb(14, 48, 58)),
+            new CategoryMeta("clipboard", "الحافظة", "📋", Color.FromArgb(244, 63, 94), Color.FromArgb(58, 20, 32))
+        };
+
+        private static readonly HashSet<string> AppExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { ".lnk", ".exe" };
+
+        private static readonly HashSet<string> ImageExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".tiff" };
+
+        private static readonly HashSet<string> VideoExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".flv", ".m4v" };
+
+        private static readonly HashSet<string> AudioExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { ".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a", ".wma", ".opus" };
+
+        private static readonly HashSet<string> DocExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+            ".txt", ".md", ".json", ".rtf", ".csv", ".odt", ".ods", ".odp", ".epub",
+            ".zip", ".rar", ".7z", ".tar", ".gz"
+        };
+
+        public static readonly HashSet<string> PreviewableTextExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".txt", ".md", ".json", ".csv", ".log", ".ini", ".xml", ".html", ".css",
+            ".js", ".ts", ".py", ".cs", ".bat", ".ps1", ".sql", ".yaml", ".yml"
+        };
+
+        private static readonly HashSet<string> IgnoredDocStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "license", "licence", "readme", "notice", "third_party", "third-party",
+            "changelog", "changes", "copying", "authors", "eula", "credits", "install"
+        };
+
+        private static readonly HashSet<string> SkipDirsAll = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "$recycle.bin", "system volume information", "windows", "winsxs",
+            "recovery", "perflogs", "msocache", "node_modules", ".git", ".svn",
+            "__pycache__", ".venv", "venv", "site-packages", "package cache",
+            "temp", "tmp", "cache", "caches", "code cache", "gpucache"
+        };
+
+        private static readonly string[] SkipDirsMedia = new string[]
+        {
+            "program files", "program files (x86)", "programdata", "appdata", "windowsapps",
+            "intel", "amd", "nvidia", "sqldeveloper", "oracle", "jdk", "jre", "java",
+            "android", "gradle", "maven", "nuget", "npm", "steamapps", "epic games",
+            "riot games", "ubisoft", "origin games", "ea games", "xboxgames",
+            "\\ide\\", "\\themes\\", "\\welcomeimages\\", "\\resources\\", "\\locales\\",
+            "\\plugins\\", "\\extensions\\", "\\packages\\", "\\bin\\", "\\lib\\", "\\sdk\\",
+            "\\icons\\", "\\thumbnails\\", "\\thumbs\\", "\\emojis\\", "\\stickers\\"
+        };
+
+        private static readonly string[] IgnoredExeTokens = new string[]
+        {
+            "unins", "uninstall", "setup", "install", "updater", "update",
+            "crashpad", "crashreport", "helper", "elevat", "redist",
+            "vcredist", "dxsetup", "launcher_helper", "notification_helper",
+            "backgroundtask", "service", "daemon", "worker"
+        };
+
+        private readonly object _sync = new object();
+        private readonly ManualResetEventSlim _runGate = new ManualResetEventSlim(true);
+        private Dictionary<string, List<IndexedItem>> _items = new Dictionary<string, List<IndexedItem>>();
+        private Dictionary<string, int> _usage = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> _pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private List<IndexedItem> _shelfItems = new List<IndexedItem>();
+        private List<ClipboardEntry> _clipboardEntries = new List<ClipboardEntry>();
+
+        private readonly List<FileSystemWatcher> _watchers = new List<FileSystemWatcher>();
+        private readonly object _watchQueueLock = new object();
+        private readonly HashSet<string> _pendingLiveUpserts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _pendingLiveDeletes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private System.Threading.Timer _watchFlushTimer;
+        private Action _onRealtimeMutated;
+
+        public string DataDir { get; private set; }
+        public string IndexPath { get; private set; }
+        public string SettingsPath { get; private set; }
+        public string ShelfPath { get; private set; }
+        public string ClipboardPath { get; private set; }
+        public const int CurrentIndexVersion = 3;
+        public int IndexVersion { get; private set; }
+        public long LastScanUtcTicks { get; private set; }
+        public volatile bool IsScanning;
+
+        public FileIndexStore()
+        {
+            DataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "EyeDock");
+            IndexPath = Path.Combine(DataDir, "index.json");
+            SettingsPath = Path.Combine(DataDir, "settings.json");
+            ShelfPath = Path.Combine(DataDir, "shelf.json");
+            ClipboardPath = Path.Combine(DataDir, "clipboard.json");
+
+            for (int i = 0; i < 5; i++)
+            {
+                _items[Categories[i].Key] = new List<IndexedItem>();
+            }
+            Load();
+            LoadShelf();
+            LoadClipboard();
+        }
+
+        public static CategoryMeta GetCategoryMeta(string key)
+        {
+            for (int i = 0; i < Categories.Length; i++)
+            {
+                if (Categories[i].Key == key) return Categories[i];
+            }
+            return Categories[0];
+        }
+
+        public EyeSettings LoadSettings()
+        {
+            if (!File.Exists(SettingsPath)) return new EyeSettings();
+            try
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(EyeSettings));
+                using (FileStream fs = File.OpenRead(SettingsPath))
+                {
+                    EyeSettings s = ser.ReadObject(fs) as EyeSettings;
+                    if (s != null)
+                    {
+                        s.Normalize();
+                        return s;
+                    }
+                }
+            }
+            catch { }
+            return new EyeSettings();
+        }
+
+        public void SaveSettings(EyeSettings settings)
+        {
+            try
+            {
+                if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(EyeSettings));
+                using (FileStream fs = File.Create(SettingsPath))
+                {
+                    ser.WriteObject(fs, settings);
+                }
+            }
+            catch { }
+        }
+
+        // -- Shelf Management (Magnetic Drag & Drop Floating Shelf) --
+
+        private void LoadShelf()
+        {
+            if (!File.Exists(ShelfPath)) return;
+            try
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(ShelfPayload));
+                using (FileStream fs = File.OpenRead(ShelfPath))
+                {
+                    ShelfPayload p = ser.ReadObject(fs) as ShelfPayload;
+                    if (p != null && p.Items != null)
+                    {
+                        lock (_sync)
+                        {
+                            _shelfItems.Clear();
+                            for (int i = 0; i < p.Items.Count; i++)
+                            {
+                                IndexedItem it = p.Items[i];
+                                if (it == null || string.IsNullOrEmpty(it.Path)) continue;
+                                if (File.Exists(it.Path) || Directory.Exists(it.Path))
+                                {
+                                    it.Category = "shelf";
+                                    it.ActionKind = CardActionKind.NormalFile;
+                                    _shelfItems.Add(it);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void SaveShelf()
+        {
+            try
+            {
+                if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
+                ShelfPayload p = new ShelfPayload();
+                lock (_sync)
+                {
+                    p.Items = new List<IndexedItem>(_shelfItems);
+                }
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(ShelfPayload));
+                string tmp = ShelfPath + ".tmp";
+                using (FileStream fs = File.Create(tmp))
+                {
+                    ser.WriteObject(fs, p);
+                }
+                if (File.Exists(ShelfPath)) File.Delete(ShelfPath);
+                File.Move(tmp, ShelfPath);
+            }
+            catch { }
+        }
+
+        public int AddPathsToShelf(string[] paths)
+        {
+            if (paths == null || paths.Length == 0) return 0;
+            int added = 0;
+            long now = DateTime.UtcNow.Ticks;
+            lock (_sync)
+            {
+                for (int i = 0; i < paths.Length; i++)
+                {
+                    string p = paths[i];
+                    if (string.IsNullOrEmpty(p)) continue;
+                    bool isFile = File.Exists(p);
+                    bool isDir = !isFile && Directory.Exists(p);
+                    if (!isFile && !isDir) continue;
+
+                    _shelfItems.RemoveAll(delegate(IndexedItem x)
+                    {
+                        return string.Equals(x.Path, p, StringComparison.OrdinalIgnoreCase);
+                    });
+
+                    IndexedItem item = new IndexedItem();
+                    item.Name = Path.GetFileName(p.TrimEnd('\\', '/'));
+                    if (string.IsNullOrEmpty(item.Name)) item.Name = p;
+                    item.Path = p;
+                    item.Category = "shelf";
+                    item.Size = isFile ? SafeFileLength(p) : 0;
+                    item.LastWriteUtcTicks = now + i;
+                    item.Usage = 1;
+                    item.ActionKind = CardActionKind.NormalFile;
+                    _shelfItems.Insert(0, item);
+                    added++;
+                }
+            }
+            if (added > 0) ThreadPool.QueueUserWorkItem(delegate { SaveShelf(); });
+            return added;
+        }
+
+        public void RemoveFromShelf(string path)
+        {
+            lock (_sync)
+            {
+                _shelfItems.RemoveAll(delegate(IndexedItem x)
+                {
+                    return string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase);
+                });
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveShelf(); });
+        }
+
+        public void ClearShelf()
+        {
+            lock (_sync)
+            {
+                _shelfItems.Clear();
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveShelf(); });
+        }
+
+        // -- Smart Clipboard Vault Management --
+
+        private void LoadClipboard()
+        {
+            if (!File.Exists(ClipboardPath)) return;
+            try
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(ClipboardPayload));
+                using (FileStream fs = File.OpenRead(ClipboardPath))
+                {
+                    ClipboardPayload p = ser.ReadObject(fs) as ClipboardPayload;
+                    if (p != null && p.Entries != null)
+                    {
+                        lock (_sync)
+                        {
+                            _clipboardEntries = p.Entries;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void SaveClipboard()
+        {
+            try
+            {
+                if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
+                ClipboardPayload p = new ClipboardPayload();
+                lock (_sync)
+                {
+                    p.Entries = new List<ClipboardEntry>(_clipboardEntries);
+                }
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(ClipboardPayload));
+                string tmp = ClipboardPath + ".tmp";
+                using (FileStream fs = File.Create(tmp))
+                {
+                    ser.WriteObject(fs, p);
+                }
+                if (File.Exists(ClipboardPath)) File.Delete(ClipboardPath);
+                File.Move(tmp, ClipboardPath);
+            }
+            catch { }
+        }
+
+        public bool CaptureClipboardText(string rawText)
+        {
+            if (string.IsNullOrEmpty(rawText)) return false;
+            string trimmed = rawText.Trim();
+            if (trimmed.Length == 0) return false;
+            if (rawText.Length > 32768) rawText = rawText.Substring(0, 32768);
+
+            string singleLine = trimmed.Replace("\r", " ").Replace("\n", " ").Replace("\t", " ");
+            while (singleLine.IndexOf("  ", StringComparison.Ordinal) >= 0)
+                singleLine = singleLine.Replace("  ", " ");
+            if (singleLine.Length > 84) singleLine = singleLine.Substring(0, 81) + "...";
+
+            string kind = ClassifyTextSnippet(trimmed);
+
+            lock (_sync)
+            {
+                for (int i = 0; i < _clipboardEntries.Count; i++)
+                {
+                    ClipboardEntry existing = _clipboardEntries[i];
+                    if (existing.Kind != "FILE" && string.Equals(existing.Content, rawText, StringComparison.Ordinal))
+                    {
+                        existing.TimestampUtcTicks = DateTime.UtcNow.Ticks;
+                        existing.Usage++;
+                        _clipboardEntries.RemoveAt(i);
+                        _clipboardEntries.Insert(0, existing);
+                        ThreadPool.QueueUserWorkItem(delegate { SaveClipboard(); });
+                        return true;
+                    }
+                }
+
+                ClipboardEntry entry = new ClipboardEntry();
+                entry.Id = "clip://" + Guid.NewGuid().ToString("N");
+                entry.Title = singleLine;
+                entry.Content = rawText;
+                entry.Kind = kind;
+                entry.TimestampUtcTicks = DateTime.UtcNow.Ticks;
+                entry.Usage = 1;
+
+                _clipboardEntries.Insert(0, entry);
+                TrimClipboardLocked();
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveClipboard(); });
+            return true;
+        }
+
+        public bool CaptureClipboardFiles(StringCollection files)
+        {
+            if (files == null || files.Count == 0) return false;
+            bool any = false;
+            lock (_sync)
+            {
+                for (int f = 0; f < Math.Min(files.Count, 8); f++)
+                {
+                    string path = files[f];
+                    if (string.IsNullOrEmpty(path) || (!File.Exists(path) && !Directory.Exists(path))) continue;
+
+                    for (int i = _clipboardEntries.Count - 1; i >= 0; i--)
+                    {
+                        if (_clipboardEntries[i].Kind == "FILE" &&
+                            string.Equals(_clipboardEntries[i].Content, path, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _clipboardEntries.RemoveAt(i);
+                        }
+                    }
+
+                    ClipboardEntry entry = new ClipboardEntry();
+                    entry.Id = "clipfile://" + path;
+                    entry.Title = Path.GetFileName(path.TrimEnd('\\', '/'));
+                    if (string.IsNullOrEmpty(entry.Title)) entry.Title = path;
+                    entry.Content = path;
+                    entry.Kind = "FILE";
+                    entry.TimestampUtcTicks = DateTime.UtcNow.Ticks + f;
+                    entry.Usage = 1;
+                    _clipboardEntries.Insert(0, entry);
+                    any = true;
+                }
+                if (any) TrimClipboardLocked();
+            }
+            if (any) ThreadPool.QueueUserWorkItem(delegate { SaveClipboard(); });
+            return any;
+        }
+
+        private void TrimClipboardLocked()
+        {
+            if (_clipboardEntries.Count <= MaxClipboardEntries) return;
+            for (int i = _clipboardEntries.Count - 1; i >= 0 && _clipboardEntries.Count > MaxClipboardEntries; i--)
+            {
+                if (!_pinned.Contains(_clipboardEntries[i].Id))
+                {
+                    _clipboardEntries.RemoveAt(i);
+                }
+            }
+        }
+
+        public void RemoveClipboardById(string clipId)
+        {
+            lock (_sync)
+            {
+                _clipboardEntries.RemoveAll(delegate(ClipboardEntry e)
+                {
+                    return string.Equals(e.Id, clipId, StringComparison.OrdinalIgnoreCase);
+                });
+                _pinned.Remove(clipId);
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveClipboard(); Save(); });
+        }
+
+        public void ClearUnpinnedClipboard()
+        {
+            lock (_sync)
+            {
+                _clipboardEntries.RemoveAll(delegate(ClipboardEntry e)
+                {
+                    return !_pinned.Contains(e.Id);
+                });
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveClipboard(); });
+        }
+
+        private static string ClassifyTextSnippet(string s)
+        {
+            Color dummy;
+            if (GraphicsHelper.TryParseHexColor(s, out dummy)) return "COLOR";
+            if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                s.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                s.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+            {
+                if (s.IndexOf(' ') < 0 && s.IndexOf('\n') < 0) return "LINK";
+            }
+            if (s.IndexOf("{", StringComparison.Ordinal) >= 0 && s.IndexOf("}", StringComparison.Ordinal) >= 0 ||
+                s.IndexOf("function ", StringComparison.Ordinal) >= 0 ||
+                s.IndexOf("public ", StringComparison.Ordinal) >= 0 ||
+                s.IndexOf("import ", StringComparison.Ordinal) >= 0 ||
+                s.IndexOf("SELECT ", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "CODE";
+            }
+            return "TEXT";
+        }
+
+        // -- Real-Time FileSystemWatcher Live Indexer --
+
+        public void StartRealtimeWatchers(Action onMutated)
+        {
+            _onRealtimeMutated = onMutated;
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string[] watchDirs = new string[]
+            {
+                Path.Combine(userProfile, "Downloads"),
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)
+            };
+
+            HashSet<string> unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < watchDirs.Length; i++)
+            {
+                string dir = watchDirs[i];
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir) || !unique.Add(dir)) continue;
+                try
+                {
+                    FileSystemWatcher fsw = new FileSystemWatcher(dir);
+                    fsw.IncludeSubdirectories = true;
+                    fsw.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size;
+                    fsw.Created += delegate(object s, FileSystemEventArgs e) { QueueLiveUpsert(e.FullPath); };
+                    fsw.Changed += delegate(object s, FileSystemEventArgs e) { QueueLiveUpsert(e.FullPath); };
+                    fsw.Deleted += delegate(object s, FileSystemEventArgs e) { QueueLiveDelete(e.FullPath); };
+                    fsw.Renamed += delegate(object s, RenamedEventArgs e)
+                    {
+                        QueueLiveDelete(e.OldFullPath);
+                        QueueLiveUpsert(e.FullPath);
+                    };
+                    fsw.EnableRaisingEvents = true;
+                    _watchers.Add(fsw);
+                }
+                catch { }
+            }
+
+            _watchFlushTimer = new System.Threading.Timer(FlushLiveWatchQueue, null, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        public void StopRealtimeWatchers()
+        {
+            for (int i = 0; i < _watchers.Count; i++)
+            {
+                try { _watchers[i].EnableRaisingEvents = false; _watchers[i].Dispose(); } catch { }
+            }
+            _watchers.Clear();
+            if (_watchFlushTimer != null)
+            {
+                try { _watchFlushTimer.Dispose(); } catch { }
+                _watchFlushTimer = null;
+            }
+        }
+
+        private void QueueLiveUpsert(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath)) return;
+            string ext = Path.GetExtension(fullPath);
+            if (string.IsNullOrEmpty(ext)) return;
+            if (ext.Equals(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".crdownload", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".part", StringComparison.OrdinalIgnoreCase)) return;
+
+            lock (_watchQueueLock)
+            {
+                _pendingLiveDeletes.Remove(fullPath);
+                _pendingLiveUpserts.Add(fullPath);
+                if (_watchFlushTimer != null) _watchFlushTimer.Change(650, Timeout.Infinite);
+            }
+        }
+
+        private void QueueLiveDelete(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath)) return;
+            lock (_watchQueueLock)
+            {
+                _pendingLiveUpserts.Remove(fullPath);
+                _pendingLiveDeletes.Add(fullPath);
+                if (_watchFlushTimer != null) _watchFlushTimer.Change(650, Timeout.Infinite);
+            }
+        }
+
+        private void FlushLiveWatchQueue(object state)
+        {
+            List<string> upserts = null;
+            List<string> deletes = null;
+            lock (_watchQueueLock)
+            {
+                if (_pendingLiveUpserts.Count > 0)
+                {
+                    upserts = new List<string>(_pendingLiveUpserts);
+                    _pendingLiveUpserts.Clear();
+                }
+                if (_pendingLiveDeletes.Count > 0)
+                {
+                    deletes = new List<string>(_pendingLiveDeletes);
+                    _pendingLiveDeletes.Clear();
+                }
+            }
+
+            bool mutated = false;
+            if (deletes != null)
+            {
+                lock (_sync)
+                {
+                    for (int d = 0; d < deletes.Count; d++)
+                    {
+                        string dp = deletes[d];
+                        foreach (List<IndexedItem> list in _items.Values)
+                        {
+                            int removed = list.RemoveAll(delegate(IndexedItem x)
+                            {
+                                return string.Equals(x.Path, dp, StringComparison.OrdinalIgnoreCase);
+                            });
+                            if (removed > 0) mutated = true;
+                        }
+                    }
+                }
+            }
+
+            if (upserts != null)
+            {
+                for (int u = 0; u < upserts.Count; u++)
+                {
+                    if (TryLiveUpsertSingleFile(upserts[u])) mutated = true;
+                }
+            }
+
+            if (mutated && _onRealtimeMutated != null)
+            {
+                try { _onRealtimeMutated(); } catch { }
+            }
+        }
+
+        private bool TryLiveUpsertSingleFile(string fullPath)
+        {
+            try
+            {
+                if (!File.Exists(fullPath)) return false;
+                string lowerDir = (Path.GetDirectoryName(fullPath) ?? "").ToLowerInvariant();
+                if (IsInMediaExcluded(lowerDir)) return false;
+
+                string[] parts = lowerDir.Split(new char[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int p = 0; p < parts.Length; p++)
+                {
+                    if (parts[p].StartsWith(".", StringComparison.Ordinal) || SkipDirsAll.Contains(parts[p]))
+                        return false;
+                }
+
+                string ext = Path.GetExtension(fullPath);
+                if (string.IsNullOrEmpty(ext)) return false;
+                string fileName = Path.GetFileName(fullPath);
+                if (IsGuidOrCacheFilename(fileName)) return false;
+
+                string catKey = null;
+                if (AppExts.Contains(ext))
+                {
+                    if (ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) && IsIgnoredExe(fileName.ToLowerInvariant()))
+                        return false;
+                    catKey = "apps";
+                }
+                else if (ImageExts.Contains(ext)) catKey = "images";
+                else if (VideoExts.Contains(ext)) catKey = "video";
+                else if (AudioExts.Contains(ext)) catKey = "audio";
+                else if (DocExts.Contains(ext))
+                {
+                    if (!IgnoredDocStems.Contains(Path.GetFileNameWithoutExtension(fileName)))
+                        catKey = "docs";
+                }
+                if (catKey == null) return false;
+
+                FileInfo fi = new FileInfo(fullPath);
+                if (catKey == "images" && fi.Length < MinImageBytesLive) return false;
+
+                lock (_sync)
+                {
+                    List<IndexedItem> list;
+                    if (!_items.TryGetValue(catKey, out list)) return false;
+
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (string.Equals(list[i].Path, fullPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            list[i].Size = fi.Length;
+                            list[i].LastWriteUtcTicks = fi.LastWriteTimeUtc.Ticks;
+                            return true;
+                        }
+                    }
+
+                    int usageVal;
+                    _usage.TryGetValue(fullPath, out usageVal);
+
+                    IndexedItem item = new IndexedItem();
+                    item.Name = catKey == "apps" ? Path.GetFileNameWithoutExtension(fileName) : fileName;
+                    item.Path = fullPath;
+                    item.Category = catKey;
+                    item.Size = fi.Length;
+                    item.LastWriteUtcTicks = fi.LastWriteTimeUtc.Ticks;
+                    item.Usage = usageVal;
+                    list.Insert(0, item);
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static long SafeFileLength(string path)
+        {
+            try { return new FileInfo(path).Length; } catch { return 0; }
+        }
+
+        public void SetPaused(bool paused)
+        {
+            if (paused) _runGate.Reset();
+            else _runGate.Set();
+        }
+
+        public void Load()
+        {
+            if (!File.Exists(IndexPath)) return;
+            try
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(IndexPayload));
+                using (FileStream fs = File.OpenRead(IndexPath))
+                {
+                    IndexPayload payload = ser.ReadObject(fs) as IndexPayload;
+                    if (payload == null) return;
+                    lock (_sync)
+                    {
+                        IndexVersion = payload.IndexVersion;
+                        LastScanUtcTicks = payload.LastScanUtcTicks;
+                        _usage = payload.Usage != null
+                            ? new Dictionary<string, int>(payload.Usage, StringComparer.OrdinalIgnoreCase)
+                            : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                        _pinned = payload.Pinned != null
+                            ? new HashSet<string>(payload.Pinned, StringComparer.OrdinalIgnoreCase)
+                            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                        for (int i = 0; i < 5; i++)
+                        {
+                            string key = Categories[i].Key;
+                            List<IndexedItem> list;
+                            if (payload.Items != null && payload.Items.TryGetValue(key, out list) && list != null)
+                            {
+                                for (int j = 0; j < list.Count; j++)
+                                {
+                                    if (string.IsNullOrEmpty(list[j].Category)) list[j].Category = key;
+                                }
+                                _items[key] = list;
+                            }
+                            else
+                            {
+                                _items[key] = new List<IndexedItem>();
+                            }
+                        }
+                        SortAllLocked();
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void Save()
+        {
+            try
+            {
+                if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
+
+                IndexPayload payload = new IndexPayload();
+                lock (_sync)
+                {
+                    payload.IndexVersion = CurrentIndexVersion;
+                    payload.LastScanUtcTicks = LastScanUtcTicks;
+                    payload.Usage = new Dictionary<string, int>(_usage);
+                    payload.Pinned = new List<string>(_pinned);
+                    payload.Items = new Dictionary<string, List<IndexedItem>>();
+                    foreach (KeyValuePair<string, List<IndexedItem>> kv in _items)
+                    {
+                        payload.Items[kv.Key] = new List<IndexedItem>(kv.Value);
+                    }
+                }
+
+                string tmp = IndexPath + ".tmp";
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(IndexPayload));
+                using (FileStream fs = File.Create(tmp))
+                {
+                    ser.WriteObject(fs, payload);
+                }
+                if (File.Exists(IndexPath)) File.Delete(IndexPath);
+                File.Move(tmp, IndexPath);
+            }
+            catch { }
+        }
+
+        public bool TogglePin(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            bool nowPinned;
+            lock (_sync)
+            {
+                if (_pinned.Contains(path))
+                {
+                    _pinned.Remove(path);
+                    nowPinned = false;
+                }
+                else
+                {
+                    _pinned.Add(path);
+                    nowPinned = true;
+                }
+            }
+            ThreadPool.QueueUserWorkItem(delegate { Save(); });
+            return nowPinned;
+        }
+
+        public HashSet<string> GetPinnedSnapshot()
+        {
+            lock (_sync)
+            {
+                return new HashSet<string>(_pinned, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        public void RecordUsage(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            lock (_sync)
+            {
+                int current;
+                _usage.TryGetValue(path, out current);
+                int next = current + 1;
+                _usage[path] = next;
+
+                long nowTicks = DateTime.UtcNow.Ticks;
+                foreach (List<IndexedItem> list in _items.Values)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (string.Equals(list[i].Path, path, StringComparison.OrdinalIgnoreCase))
+                        {
+                            list[i].Usage = next;
+                            list[i].LastWriteUtcTicks = nowTicks;
+                        }
+                    }
+                }
+                for (int s = 0; s < _shelfItems.Count; s++)
+                {
+                    if (string.Equals(_shelfItems[s].Path, path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _shelfItems[s].Usage++;
+                    }
+                }
+                SortAllLocked();
+            }
+            ThreadPool.QueueUserWorkItem(delegate { Save(); });
+        }
+
+        public void RemoveMissing(string path)
+        {
+            lock (_sync)
+            {
+                foreach (List<IndexedItem> list in _items.Values)
+                {
+                    list.RemoveAll(delegate(IndexedItem it)
+                    {
+                        return string.Equals(it.Path, path, StringComparison.OrdinalIgnoreCase);
+                    });
+                }
+                _shelfItems.RemoveAll(delegate(IndexedItem it)
+                {
+                    return string.Equals(it.Path, path, StringComparison.OrdinalIgnoreCase);
+                });
+                _usage.Remove(path);
+                _pinned.Remove(path);
+            }
+            ThreadPool.QueueUserWorkItem(delegate { Save(); SaveShelf(); });
+        }
+
+        public List<string> GetIndexedDrives()
+        {
+            HashSet<string> drives = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            lock (_sync)
+            {
+                foreach (List<IndexedItem> list in _items.Values)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        string p = list[i].Path;
+                        if (!string.IsNullOrEmpty(p) && p.Length >= 2 && p[1] == ':')
+                        {
+                            drives.Add(p.Substring(0, 2).ToUpperInvariant());
+                        }
+                    }
+                }
+            }
+            List<string> sorted = new List<string>(drives);
+            sorted.Sort(StringComparer.OrdinalIgnoreCase);
+            return sorted;
+        }
+
+        public List<string> GetDocExtensions()
+        {
+            Dictionary<string, int> freq = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            lock (_sync)
+            {
+                List<IndexedItem> docs;
+                if (_items.TryGetValue("docs", out docs))
+                {
+                    for (int i = 0; i < docs.Count; i++)
+                    {
+                        string ext = (Path.GetExtension(docs[i].Path) ?? "").ToLowerInvariant();
+                        if (ext.Length < 2) continue;
+                        int c;
+                        freq.TryGetValue(ext, out c);
+                        freq[ext] = c + 1;
+                    }
+                }
+            }
+            List<KeyValuePair<string, int>> pairs = new List<KeyValuePair<string, int>>(freq);
+            pairs.Sort(delegate(KeyValuePair<string, int> a, KeyValuePair<string, int> b) { return b.Value.CompareTo(a.Value); });
+            List<string> result = new List<string>();
+            for (int i = 0; i < Math.Min(pairs.Count, 8); i++) result.Add(pairs[i].Key);
+            return result;
+        }
+
+        private List<IndexedItem> ProjectClipboardItemsLocked()
+        {
+            List<IndexedItem> projected = new List<IndexedItem>(_clipboardEntries.Count);
+            for (int i = 0; i < _clipboardEntries.Count; i++)
+            {
+                ClipboardEntry ce = _clipboardEntries[i];
+                IndexedItem item = new IndexedItem();
+                item.Name = ce.Title;
+                item.Category = "clipboard";
+                item.LastWriteUtcTicks = ce.TimestampUtcTicks;
+                item.Usage = ce.Usage;
+                item.ExtraPayload = ce.Content;
+
+                DateTime localDt = new DateTime(ce.TimestampUtcTicks, DateTimeKind.Utc).ToLocalTime();
+                string timeTag = localDt.ToString("hh:mm tt");
+
+                if (ce.Kind == "FILE")
+                {
+                    item.Path = ce.Content;
+                    item.ActionKind = CardActionKind.ClipboardFile;
+                    item.Size = File.Exists(ce.Content) ? SafeFileLength(ce.Content) : 0;
+                    item.CustomExtBadge = "FILE";
+                    item.CustomSubtitle = string.Format("ملف منسوخ  •  {0}  •  نقرة لنسخه مجدداً", timeTag);
+                    // Preserve pin capability via Path or Id
+                    if (_pinned.Contains(ce.Id) && !_pinned.Contains(ce.Content)) _pinned.Add(ce.Content);
+                }
+                else
+                {
+                    item.Path = ce.Id;
+                    item.Size = ce.Content != null ? ce.Content.Length : 0;
+                    item.CustomExtBadge = ce.Kind;
+                    if (ce.Kind == "COLOR")
+                    {
+                        item.ActionKind = CardActionKind.ClipboardColor;
+                        item.CustomSubtitle = string.Format("🎨 لون {0}  •  {1}  •  نقرة لنسخ الكود", ce.Content.Trim(), timeTag);
+                    }
+                    else if (ce.Kind == "LINK")
+                    {
+                        item.ActionKind = CardActionKind.ClipboardLink;
+                        item.CustomSubtitle = string.Format("🌐 رابط محفوظ  •  {0}  •  يمين لفتحه بالمتصفح", timeTag);
+                    }
+                    else
+                    {
+                        item.ActionKind = CardActionKind.ClipboardText;
+                        int chars = ce.Content != null ? ce.Content.Length : 0;
+                        item.CustomSubtitle = string.Format("{0} حرف  •  {1}  •  نقرة أو Enter للنسخ", chars, timeTag);
+                    }
+                }
+                projected.Add(item);
+            }
+            return projected;
+        }
+
+        public List<IndexedItem> QueryItems(
+            string categoryKey,
+            bool searchAllCategories,
+            string query,
+            string driveFilter,
+            string extFilter,
+            SortMode sortMode)
+        {
+            string rawTrim = string.IsNullOrEmpty(query) ? "" : query.Trim();
+            string q = rawTrim.ToLowerInvariant();
+            string[] tokens = q.Length > 0 ? q.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries) : new string[0];
+
+            List<IndexedItem> pool = new List<IndexedItem>();
+            HashSet<string> pinnedSnap;
+            lock (_sync)
+            {
+                pinnedSnap = new HashSet<string>(_pinned, StringComparer.OrdinalIgnoreCase);
+                if (searchAllCategories)
+                {
+                    for (int i = 0; i < 5; i++)
+                    {
+                        List<IndexedItem> src;
+                        if (_items.TryGetValue(Categories[i].Key, out src)) pool.AddRange(src);
+                    }
+                    pool.AddRange(_shelfItems);
+                    pool.AddRange(ProjectClipboardItemsLocked());
+                }
+                else if (categoryKey == "shelf")
+                {
+                    pool.AddRange(_shelfItems);
+                }
+                else if (categoryKey == "clipboard")
+                {
+                    pool.AddRange(ProjectClipboardItemsLocked());
+                }
+                else
+                {
+                    List<IndexedItem> src;
+                    if (_items.TryGetValue(categoryKey, out src)) pool.AddRange(src);
+                }
+            }
+
+            List<IndexedItem> result = new List<IndexedItem>();
+            bool hasDrive = !string.IsNullOrEmpty(driveFilter) && driveFilter != "ALL" && categoryKey != "clipboard";
+            bool hasExt = !string.IsNullOrEmpty(extFilter) && extFilter != "ALL" && categoryKey == "docs" && !searchAllCategories;
+
+            for (int i = 0; i < pool.Count; i++)
+            {
+                IndexedItem it = pool[i];
+                if (hasDrive)
+                {
+                    bool isShellApp = !string.IsNullOrEmpty(it.Path) && it.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase);
+                    bool isClip = !string.IsNullOrEmpty(it.Path) && it.Path.StartsWith("clip://", StringComparison.OrdinalIgnoreCase);
+                    if (isClip) continue;
+                    if (isShellApp)
+                    {
+                        if (!string.Equals(driveFilter, "C:", StringComparison.OrdinalIgnoreCase)) continue;
+                    }
+                    else if (string.IsNullOrEmpty(it.Path) || !it.Path.StartsWith(driveFilter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                }
+
+                if (hasExt)
+                {
+                    string itExt = (Path.GetExtension(it.Path) ?? "").ToLowerInvariant();
+                    if (!string.Equals(itExt, extFilter, StringComparison.OrdinalIgnoreCase)) continue;
+                }
+
+                if (tokens.Length > 0)
+                {
+                    string hayName = (it.Name ?? "").ToLowerInvariant();
+                    string hayPath = (it.Path ?? "").ToLowerInvariant();
+                    string hayExtra = (it.ExtraPayload ?? "").ToLowerInvariant();
+                    bool matchAll = true;
+                    for (int t = 0; t < tokens.Length; t++)
+                    {
+                        string tok = tokens[t];
+                        if (hayName.IndexOf(tok, StringComparison.Ordinal) < 0 &&
+                            hayPath.IndexOf(tok, StringComparison.Ordinal) < 0 &&
+                            hayExtra.IndexOf(tok, StringComparison.Ordinal) < 0)
+                        {
+                            matchAll = false;
+                            break;
+                        }
+                    }
+                    if (!matchAll) continue;
+                }
+
+                result.Add(it);
+            }
+
+            result.Sort(delegate(IndexedItem a, IndexedItem b)
+            {
+                bool pa = !string.IsNullOrEmpty(a.Path) && pinnedSnap.Contains(a.Path);
+                bool pb = !string.IsNullOrEmpty(b.Path) && pinnedSnap.Contains(b.Path);
+                if (pa != pb) return pb.CompareTo(pa);
+
+                if (categoryKey == "clipboard" && !searchAllCategories && sortMode == SortMode.MostUsed)
+                {
+                    return b.LastWriteUtcTicks.CompareTo(a.LastWriteUtcTicks);
+                }
+                if (categoryKey == "shelf" && !searchAllCategories && sortMode == SortMode.MostUsed)
+                {
+                    return b.LastWriteUtcTicks.CompareTo(a.LastWriteUtcTicks);
+                }
+
+                if (sortMode == SortMode.Newest) return b.LastWriteUtcTicks.CompareTo(a.LastWriteUtcTicks);
+                if (sortMode == SortMode.Largest) return b.Size.CompareTo(a.Size);
+                if (sortMode == SortMode.Name) return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+                return CompareMostUsed(a, b);
+            });
+
+            // Prepend / Append Smart Spotlight Cards when user is typing a query!
+            if (rawTrim.Length > 0)
+            {
+                List<IndexedItem> topSmart = BuildTopSmartCards(rawTrim, q);
+                if (topSmart.Count > 0)
+                {
+                    result.InsertRange(0, topSmart);
+                }
+
+                List<IndexedItem> bottomWeb = BuildWebFallbackCards(rawTrim, q, result.Count);
+                if (bottomWeb.Count > 0)
+                {
+                    result.AddRange(bottomWeb);
+                }
+            }
+
+            return result;
+        }
+
+        private static List<IndexedItem> BuildTopSmartCards(string rawTrim, string q)
+        {
+            List<IndexedItem> cards = new List<IndexedItem>();
+
+            // 1. Instant Calculator
+            double calcVal;
+            if (MathEvaluator.TryEvaluate(rawTrim, out calcVal))
+            {
+                string formatted = calcVal.ToString("#,0.########", CultureInfo.InvariantCulture);
+                string rawPlain = calcVal.ToString("0.########", CultureInfo.InvariantCulture);
+                IndexedItem calc = new IndexedItem();
+                calc.Name = "= " + formatted;
+                calc.Path = "calc://" + rawPlain;
+                calc.Category = "apps";
+                calc.ActionKind = CardActionKind.CalcResult;
+                calc.ExtraPayload = rawPlain;
+                calc.CustomExtBadge = "CALC";
+                calc.CustomSubtitle = string.Format("🧮 حاسبة فورية ({0})  •  اضغط Enter لنسخ النتيجة", rawTrim);
+                cards.Add(calc);
+            }
+
+            // 2. Direct URL opener
+            if (rawTrim.IndexOf(' ') < 0 &&
+                (q.StartsWith("http://", StringComparison.Ordinal) ||
+                 q.StartsWith("https://", StringComparison.Ordinal) ||
+                 (q.IndexOf('.') > 1 && !q.StartsWith(".", StringComparison.Ordinal) &&
+                  (q.EndsWith(".com") || q.EndsWith(".net") || q.EndsWith(".org") || q.EndsWith(".io") || q.EndsWith(".ai") || q.EndsWith(".dev") || q.Contains(".com/")))))
+            {
+                string url = (q.StartsWith("http://") || q.StartsWith("https://")) ? rawTrim : ("https://" + rawTrim);
+                IndexedItem web = new IndexedItem();
+                web.Name = "فتح الرابط: " + rawTrim;
+                web.Path = url;
+                web.Category = "apps";
+                web.ActionKind = CardActionKind.WebUrl;
+                web.ExtraPayload = url;
+                web.CustomExtBadge = "URL";
+                web.CustomSubtitle = "🌐 فتح الموقع مباشرة في متصفحك الافتراضي";
+                cards.Add(web);
+            }
+
+            // 3. Built-in Quick System Commands
+            AddMatchingCommand(cards, q, "cmd:snip", "✂️ التقاط لقطة شاشة فورية (Snipping)", "أداة قص الشاشة في ويندوز 11",
+                new string[] { "لقطة", "شاشة", "قص", "snip", "screenshot", "capture", ">" });
+            AddMatchingCommand(cards, q, "cmd:lock", "🔒 قفل شاشة الكمبيوتر فوراً (Lock PC)", "تأمين الجهاز بضغطة واحدة",
+                new string[] { "قفل", "تأمين", "lock", ">" });
+            AddMatchingCommand(cards, q, "cmd:recycle", "🗑️ إفراغ سلة المحذوفات", "تنظيف الملفات المحذوفة وتوفير المساحة",
+                new string[] { "سلة", "محذوفات", "تنظيف", "recycle", "trash", ">" });
+            AddMatchingCommand(cards, q, "cmd:taskmgr", "📊 فتح مدير المهام (Task Manager)", "مراقبة المعالج والذاكرة والعمليات",
+                new string[] { "مدير", "مهام", "task", "taskmgr", ">" });
+            AddMatchingCommand(cards, q, "cmd:settings", "⚙️ فتح إعدادات ويندوز 11", "الوصول السريع لإعدادات النظام",
+                new string[] { "اعدادات", "إعدادات", "settings", ">" });
+            AddMatchingCommand(cards, q, "cmd:eyecare", "👁️ تفعيل راحة العين الآن (20 ثانية)", "تشغيل مؤقت راحة البصر 20-20-20 فوراً",
+                new string[] { "راحة", "عين", "eyecare", "break", ">" });
+
+            return cards;
+        }
+
+        private static void AddMatchingCommand(List<IndexedItem> list, string q, string cmdCode, string title, string sub, string[] triggers)
+        {
+            if (q.Length < 1) return;
+            string cleanQ = q.StartsWith(">") ? q.Substring(1).Trim() : q;
+            bool match = false;
+            if (q == ">")
+            {
+                match = true;
+            }
+            else if (cleanQ.Length >= 2)
+            {
+                for (int i = 0; i < triggers.Length; i++)
+                {
+                    if (triggers[i] != ">" && (triggers[i].IndexOf(cleanQ, StringComparison.Ordinal) >= 0 || cleanQ.IndexOf(triggers[i], StringComparison.Ordinal) >= 0))
+                    {
+                        match = true;
+                        break;
+                    }
+                }
+            }
+            if (!match) return;
+
+            IndexedItem item = new IndexedItem();
+            item.Name = title;
+            item.Path = cmdCode;
+            item.Category = "apps";
+            item.ActionKind = CardActionKind.SystemCommand;
+            item.ExtraPayload = cmdCode;
+            item.CustomExtBadge = "CMD";
+            item.CustomSubtitle = sub;
+            list.Add(item);
+        }
+
+        private static List<IndexedItem> BuildWebFallbackCards(string rawTrim, string q, int currentCount)
+        {
+            List<IndexedItem> cards = new List<IndexedItem>();
+            bool explicitGoogle = q.StartsWith("g ") || q.StartsWith("جوجل ");
+            bool explicitYoutube = q.StartsWith("yt ") || q.StartsWith("يوتيوب ");
+
+            if (!explicitGoogle && !explicitYoutube && (rawTrim.Length < 2 || currentCount >= 5))
+                return cards;
+
+            string searchTerm = rawTrim;
+            if (explicitGoogle) searchTerm = rawTrim.Substring(rawTrim.IndexOf(' ') + 1).Trim();
+            else if (explicitYoutube) searchTerm = rawTrim.Substring(rawTrim.IndexOf(' ') + 1).Trim();
+            if (searchTerm.Length == 0) return cards;
+
+            string escaped = Uri.EscapeDataString(searchTerm);
+
+            if (!explicitYoutube)
+            {
+                IndexedItem gCard = new IndexedItem();
+                gCard.Name = string.Format("البحث في Google عن: \"{0}\"", searchTerm);
+                gCard.Path = "https://www.google.com/search?q=" + escaped;
+                gCard.Category = "apps";
+                gCard.ActionKind = CardActionKind.WebUrl;
+                gCard.ExtraPayload = gCard.Path;
+                gCard.CustomExtBadge = "WEB";
+                gCard.CustomSubtitle = "🌐 فتح نتائج بحث Google مباشرة في المتصفح";
+                cards.Add(gCard);
+            }
+
+            if (!explicitGoogle)
+            {
+                IndexedItem ytCard = new IndexedItem();
+                ytCard.Name = string.Format("البحث في YouTube عن: \"{0}\"", searchTerm);
+                ytCard.Path = "https://www.youtube.com/results?search_query=" + escaped;
+                ytCard.Category = "video";
+                ytCard.ActionKind = CardActionKind.WebUrl;
+                ytCard.ExtraPayload = ytCard.Path;
+                ytCard.CustomExtBadge = "YT";
+                ytCard.CustomSubtitle = "▶️ فتح نتائج بحث YouTube مباشرة في المتصفح";
+                cards.Add(ytCard);
+            }
+
+            return cards;
+        }
+
+        public Dictionary<string, int> GetCounts()
+        {
+            Dictionary<string, int> counts = new Dictionary<string, int>();
+            lock (_sync)
+            {
+                foreach (KeyValuePair<string, List<IndexedItem>> kv in _items)
+                {
+                    counts[kv.Key] = kv.Value.Count;
+                }
+                counts["shelf"] = _shelfItems.Count;
+                counts["clipboard"] = _clipboardEntries.Count;
+            }
+            return counts;
+        }
+
+        public bool HasAnyItems()
+        {
+            lock (_sync)
+            {
+                foreach (List<IndexedItem> list in _items.Values)
+                {
+                    if (list.Count > 0) return true;
+                }
+            }
+            return false;
+        }
+
+        private void SortAllLocked()
+        {
+            foreach (List<IndexedItem> list in _items.Values)
+            {
+                list.Sort(CompareMostUsed);
+            }
+        }
+
+        private static int CompareMostUsed(IndexedItem a, IndexedItem b)
+        {
+            int c = b.Usage.CompareTo(a.Usage);
+            if (c != 0) return c;
+            return b.LastWriteUtcTicks.CompareTo(a.LastWriteUtcTicks);
+        }
+
+        public void StartScan(Action<string> onProgress, Action onComplete)
+        {
+            if (IsScanning) return;
+            IsScanning = true;
+
+            Thread worker = new Thread(delegate()
+            {
+                Dictionary<string, List<IndexedItem>> collected = new Dictionary<string, List<IndexedItem>>();
+                for (int i = 0; i < 5; i++)
+                {
+                    collected[Categories[i].Key] = new List<IndexedItem>();
+                }
+
+                HashSet<string> seenAppNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                HashSet<string> seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                try
+                {
+                    if (onProgress != null) onProgress("جاري فحص تطبيقات ويندوز والمتجر...");
+                    ScanWindowsStartApps(collected, seenAppNames, seenPaths);
+                    string[] shortcutRoots = new string[]
+                    {
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs"),
+                        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+                    };
+                    for (int i = 0; i < shortcutRoots.Length; i++)
+                    {
+                        _runGate.Wait();
+                        string sr = shortcutRoots[i];
+                        if (!string.IsNullOrEmpty(sr) && Directory.Exists(sr))
+                            ScanTree(sr, collected, seenAppNames, seenPaths, true, 5, false);
+                    }
+
+                    if (onProgress != null) onProgress("جاري فحص مجلداتك الشخصية...");
+                    string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    string[] userRoots = new string[]
+                    {
+                        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                        Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+                        Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                        Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+                        Path.Combine(userProfile, "Downloads"),
+                        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
+                    };
+                    for (int i = 0; i < userRoots.Length; i++)
+                    {
+                        _runGate.Wait();
+                        string ur = userRoots[i];
+                        if (!string.IsNullOrEmpty(ur) && Directory.Exists(ur))
+                            ScanTree(ur, collected, seenAppNames, seenPaths, false, 8, true);
+                    }
+
+                    DriveInfo[] drives = DriveInfo.GetDrives();
+                    for (int i = 0; i < drives.Length; i++)
+                    {
+                        DriveInfo d = drives[i];
+                        if (!d.IsReady) continue;
+                        if (d.DriveType != DriveType.Fixed && d.DriveType != DriveType.Removable) continue;
+
+                        _runGate.Wait();
+                        string root = d.RootDirectory.FullName;
+                        if (onProgress != null) onProgress(string.Format("جاري فحص القرص {0}", root));
+                        ScanTree(root, collected, seenAppNames, seenPaths, false, 9, false);
+                    }
+
+                    lock (_sync)
+                    {
+                        foreach (KeyValuePair<string, List<IndexedItem>> kv in collected)
+                        {
+                            List<IndexedItem> lst = kv.Value;
+                            for (int i = 0; i < lst.Count; i++)
+                            {
+                                int u;
+                                if (_usage.TryGetValue(lst[i].Path, out u)) lst[i].Usage = u;
+                            }
+                            lst.Sort(CompareMostUsed);
+                            if (lst.Count > MaxItemsPerCategory) lst = lst.GetRange(0, MaxItemsPerCategory);
+                            _items[kv.Key] = lst;
+                        }
+                        IndexVersion = CurrentIndexVersion;
+                        LastScanUtcTicks = DateTime.UtcNow.Ticks;
+                    }
+
+                    Save();
+                }
+                finally
+                {
+                    IsScanning = false;
+                    if (onComplete != null) onComplete();
+                }
+            });
+
+            worker.IsBackground = true;
+            worker.Priority = ThreadPriority.BelowNormal;
+            worker.Start();
+        }
+
+        private void ScanWindowsStartApps(
+            Dictionary<string, List<IndexedItem>> collected,
+            HashSet<string> seenAppNames,
+            HashSet<string> seenPaths)
+        {
+            List<KeyValuePair<string, string>> found = new List<KeyValuePair<string, string>>();
+
+            Thread sta = new Thread(delegate()
+            {
+                try
+                {
+                    Type shellType = Type.GetTypeFromProgID("Shell.Application");
+                    if (shellType == null) return;
+                    object shell = Activator.CreateInstance(shellType);
+                    if (shell == null) return;
+                    object folder = shellType.InvokeMember(
+                        "NameSpace", BindingFlags.InvokeMethod, null, shell, new object[] { "shell:AppsFolder" });
+                    if (folder == null) return;
+                    object itemsObj = folder.GetType().InvokeMember(
+                        "Items", BindingFlags.InvokeMethod, null, folder, null);
+                    IEnumerable items = itemsObj as IEnumerable;
+                    if (items == null) return;
+
+                    foreach (object item in items)
+                    {
+                        if (item == null) continue;
+                        try
+                        {
+                            object nameObj = item.GetType().InvokeMember("Name", BindingFlags.GetProperty, null, item, null);
+                            object pathObj = item.GetType().InvokeMember("Path", BindingFlags.GetProperty, null, item, null);
+                            string name = nameObj != null ? nameObj.ToString().Trim() : "";
+                            string appId = pathObj != null ? pathObj.ToString().Trim() : "";
+                            if (name.Length > 0 && appId.Length > 0)
+                            {
+                                found.Add(new KeyValuePair<string, string>(name, appId));
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            });
+            sta.IsBackground = true;
+            sta.SetApartmentState(ApartmentState.STA);
+            sta.Start();
+            sta.Join(5000);
+
+            if (found.Count == 0)
+            {
+                try
+                {
+                    string psScript = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-StartApps | ForEach-Object { $_.Name + [char]9 + $_.AppID }";
+                    string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
+
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = "powershell.exe";
+                    psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + encoded;
+                    psi.UseShellExecute = false;
+                    psi.RedirectStandardOutput = true;
+                    psi.CreateNoWindow = true;
+                    psi.StandardOutputEncoding = Encoding.UTF8;
+
+                    using (Process proc = Process.Start(psi))
+                    {
+                        if (proc != null)
+                        {
+                            string output = proc.StandardOutput.ReadToEnd();
+                            proc.WaitForExit(8000);
+                            if (!string.IsNullOrEmpty(output))
+                            {
+                                string[] lines = output.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                                for (int i = 0; i < lines.Length; i++)
+                                {
+                                    int tab = lines[i].IndexOf('\t');
+                                    if (tab <= 0) continue;
+                                    string n = lines[i].Substring(0, tab).Trim();
+                                    string id = lines[i].Substring(tab + 1).Trim();
+                                    if (n.Length > 0 && id.Length > 0)
+                                    {
+                                        found.Add(new KeyValuePair<string, string>(n, id));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            long nowTicks = DateTime.UtcNow.Ticks;
+            for (int i = 0; i < found.Count; i++)
+            {
+                string appName = found[i].Key;
+                string appId = found[i].Value;
+                if (IsIgnoredExe(appName.ToLowerInvariant())) continue;
+                if (seenAppNames.Contains(appName)) continue;
+
+                string launchPath = "shell:AppsFolder\\" + appId;
+                if (seenPaths.Contains(launchPath)) continue;
+
+                seenPaths.Add(launchPath);
+                seenAppNames.Add(appName);
+
+                IndexedItem item = new IndexedItem();
+                item.Name = appName;
+                item.Path = launchPath;
+                item.Category = "apps";
+                item.Size = 0;
+                item.LastWriteUtcTicks = nowTicks - i;
+                item.Usage = 0;
+                collected["apps"].Add(item);
+            }
+        }
+
+        private static bool IsIgnoredExe(string fileNameLower)
+        {
+            string stem = Path.GetFileNameWithoutExtension(fileNameLower);
+            for (int i = 0; i < IgnoredExeTokens.Length; i++)
+            {
+                if (stem.IndexOf(IgnoredExeTokens[i], StringComparison.Ordinal) >= 0) return true;
+            }
+            return false;
+        }
+
+        private static bool IsGuidOrCacheFilename(string fileName)
+        {
+            if (fileName.StartsWith("{", StringComparison.Ordinal) && fileName.IndexOf('}') > 8) return true;
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            if (stem.Length >= 32)
+            {
+                int hexCount = 0;
+                for (int i = 0; i < stem.Length; i++)
+                {
+                    char c = stem[i];
+                    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '-' || c == '_')
+                        hexCount++;
+                }
+                if (hexCount == stem.Length) return true;
+            }
+            return false;
+        }
+
+        private static bool IsInMediaExcluded(string lowerPath)
+        {
+            string padded = lowerPath + "\\";
+            for (int i = 0; i < SkipDirsMedia.Length; i++)
+            {
+                string ex = SkipDirsMedia[i];
+                if (padded.IndexOf(ex, StringComparison.Ordinal) >= 0) return true;
+            }
+            return false;
+        }
+
+        private void ScanTree(
+            string rootDir,
+            Dictionary<string, List<IndexedItem>> collected,
+            HashSet<string> seenAppNames,
+            HashSet<string> seenPaths,
+            bool appsOnly,
+            int maxDepth,
+            bool isPersonalFolder)
+        {
+            long minImg = isPersonalFolder ? MinImageBytesLive : MinImageBytesDeepScan;
+            Stack<KeyValuePair<string, int>> stack = new Stack<KeyValuePair<string, int>>();
+            stack.Push(new KeyValuePair<string, int>(rootDir, 0));
+
+            while (stack.Count > 0)
+            {
+                _runGate.Wait();
+                KeyValuePair<string, int> cur = stack.Pop();
+                string dir = cur.Key;
+                int depth = cur.Value;
+
+                string lowerDir = dir.ToLowerInvariant();
+                bool mediaExcluded = IsInMediaExcluded(lowerDir);
+
+                string[] files = null;
+                try { files = Directory.GetFiles(dir); } catch { }
+
+                if (files != null)
+                {
+                    bool looksLikeAppBinFolder = false;
+                    if (!appsOnly && !mediaExcluded)
+                    {
+                        for (int k = 0; k < files.Length; k++)
+                        {
+                            string exk = Path.GetExtension(files[k]);
+                            if (string.Equals(exk, ".dll", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(exk, ".jar", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(exk, ".pak", StringComparison.OrdinalIgnoreCase))
+                            {
+                                looksLikeAppBinFolder = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        if (!_runGate.IsSet) _runGate.Wait();
+
+                        string fullPath = files[i];
+                        if (seenPaths.Contains(fullPath)) continue;
+
+                        string ext = Path.GetExtension(fullPath);
+                        if (string.IsNullOrEmpty(ext)) continue;
+
+                        string fileName = Path.GetFileName(fullPath);
+                        string catKey = null;
+
+                        if (AppExts.Contains(ext))
+                        {
+                            if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (IsIgnoredExe(fileName.ToLowerInvariant())) continue;
+                                if (mediaExcluded && depth > 4) continue;
+                            }
+                            string norm = Path.GetFileNameWithoutExtension(fileName).Trim();
+                            if (norm.Length == 0 || seenAppNames.Contains(norm)) continue;
+                            catKey = "apps";
+                        }
+                        else if (!appsOnly && !mediaExcluded && !looksLikeAppBinFolder)
+                        {
+                            if (IsGuidOrCacheFilename(fileName)) continue;
+
+                            if (ImageExts.Contains(ext)) catKey = "images";
+                            else if (VideoExts.Contains(ext)) catKey = "video";
+                            else if (AudioExts.Contains(ext)) catKey = "audio";
+                            else if (DocExts.Contains(ext))
+                            {
+                                string docStem = Path.GetFileNameWithoutExtension(fileName);
+                                if (!IgnoredDocStems.Contains(docStem)) catKey = "docs";
+                            }
+                        }
+
+                        if (catKey == null) continue;
+
+                        try
+                        {
+                            FileInfo fi = new FileInfo(fullPath);
+                            if (catKey == "images" && fi.Length < minImg) continue;
+
+                            seenPaths.Add(fullPath);
+                            if (catKey == "apps") seenAppNames.Add(Path.GetFileNameWithoutExtension(fileName).Trim());
+
+                            IndexedItem item = new IndexedItem();
+                            item.Name = catKey == "apps" ? Path.GetFileNameWithoutExtension(fileName) : fileName;
+                            item.Path = fullPath;
+                            item.Category = catKey;
+                            item.Size = fi.Length;
+                            item.LastWriteUtcTicks = fi.LastWriteTimeUtc.Ticks;
+                            item.Usage = 0;
+                            collected[catKey].Add(item);
+                        }
+                        catch { }
+                    }
+                }
+
+                if (depth >= maxDepth) continue;
+
+                string[] subDirs = null;
+                try { subDirs = Directory.GetDirectories(dir); } catch { }
+
+                if (subDirs != null)
+                {
+                    for (int i = 0; i < subDirs.Length; i++)
+                    {
+                        string sub = subDirs[i];
+                        string name = Path.GetFileName(sub);
+                        if (string.IsNullOrEmpty(name)) continue;
+                        if (name.StartsWith(".") || SkipDirsAll.Contains(name)) continue;
+
+                        try
+                        {
+                            FileAttributes attrs = File.GetAttributes(sub);
+                            if ((attrs & FileAttributes.ReparsePoint) != 0) continue;
+                        }
+                        catch { continue; }
+
+                        stack.Push(new KeyValuePair<string, int>(sub, depth + 1));
+                    }
+                }
+            }
+        }
+
+        public static string FormatSize(long bytes)
+        {
+            double size = bytes;
+            string[] units = new string[] { "B", "KB", "MB", "GB", "TB" };
+            int idx = 0;
+            while (size >= 1024.0 && idx < units.Length - 1)
+            {
+                size /= 1024.0;
+                idx++;
+            }
+            if (idx == 0) return string.Format("{0} B", (long)size);
+            return string.Format("{0:0.0} {1}", size, units[idx]);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Main Living EyeDock v5.0 Sovereign Dynamic Island Form
+    // -----------------------------------------------------------------------
+
+    public class EyeDockForm : Form
+    {
+        private const int BaseEyeW = 58;
+        private const int BaseEyeH = 30;
+        private const int DockW = 684;
+        private const int BarH = 94;
+        private const int PanelH = 454;
+        private const int CustomizeH = 198;
+        private const int EyeCareBannerW = 420;
+        private const int EyeCareBannerH = 34;
+        private const int HotkeyIdPrimary = 0x5151;
+        private const int HotkeyIdFallback = 0x5152;
+
+        private static readonly Color ColTransparent = Color.FromArgb(1, 1, 1);
+        private static readonly Color ColCard = Color.FromArgb(26, 26, 33);
+        private static readonly Color ColPill = Color.FromArgb(34, 34, 42);
+        private static readonly Color ColBorder = Color.FromArgb(56, 56, 68);
+        private static readonly Color ColText = Color.FromArgb(248, 248, 252);
+        private static readonly Color ColMuted = Color.FromArgb(150, 150, 166);
+        private static readonly Color ColAccent = Color.FromArgb(10, 132, 255);
+        private static readonly Color ColDanger = Color.FromArgb(255, 69, 58);
+        private static readonly Color ColSuccess = Color.FromArgb(48, 209, 88);
+        private static readonly Color ColCyan = Color.FromArgb(6, 182, 212);
+
+        private readonly FileIndexStore _store;
+        private readonly SystemMonitor _monitor;
+        private readonly EyeSettings _eyeSettings;
+        private readonly System.Windows.Forms.Timer _collapseTimer;
+        private readonly System.Windows.Forms.Timer _guardTimer;
+        private readonly System.Windows.Forms.Timer _tickTimer;
+        private readonly System.Windows.Forms.Timer _clipDebounceTimer;
+        private readonly System.Windows.Forms.Timer _eyeCareTimer;
+
+        private SmoothPanel _eyePanel;
+        private SmoothPanel _eyeCareBanner;
+        private Label _eyeCareLabel;
+        private SmoothPanel _barPanel;
+        private SmoothPanel _dropdownPanel;
+        private SmoothPanel _customizePanel;
+        private SmoothPanel _previewOverlay;
+        private PictureBox _previewPicBox;
+        private TextBox _previewTextBox;
+        private Label _previewTitleLbl;
+        private Label _previewMetaLbl;
+        private PillButton _previewPinBtn;
+        private IndexedItem _previewItem;
+        private Bitmap _previewBitmap;
+
+        private VirtualCardList _cardList;
+        private FlowLayoutPanel _filterBar;
+        private FlowLayoutPanel _extFilterBar;
+        private TextBox _searchBox;
+        private Label _searchPlaceholder;
+        private Label _clearSearchBtn;
+        private PillButton _scopeToggleBtn;
+        private Label _statusLabel;
+        private Label _panelTitleLabel;
+        private Label _panelHintLabel;
+        private NotifyIcon _trayIcon;
+        private ContextMenuStrip _eyeMenu;
+        private ContextMenuStrip _itemMenu;
+        private IndexedItem _contextTargetItem;
+
+        private readonly Dictionary<string, SmoothPanel> _catBoxes = new Dictionary<string, SmoothPanel>();
+        private readonly Dictionary<string, Label> _catCountLabels = new Dictionary<string, Label>();
+
+        private float _lookX;
+        private float _lookY;
+        private float _eyeGlowPhase;
+        private float _blinkAmount;
+        private int _blinkDir;
+        private bool _prevMouseDown;
+        private Point _prevCursorPos;
+        private int _stationaryFrames;
+        private int _idleBlinkCounter = 320;
+        private readonly Random _rng = new Random();
+
+        private bool _eyeHovered;
+        private bool _expanded;
+        private bool _customizeOpen;
+        private bool _autoPaused;
+        private bool _isDropHovering;
+        private bool _isDraggingOutCard;
+        private string _activeCategory;
+        private bool _searchAllCategories;
+        private string _activeDriveFilter = "ALL";
+        private string _activeExtFilter = "ALL";
+        private SortMode _activeSortMode = SortMode.MostUsed;
+        private string _activeHotkeyLabel = "Alt+Space";
+
+        private bool _eyeMouseDown;
+        private long _eyePressStartTicks;
+        private float _eyeHoldProgress;
+        private bool _isDraggingEye;
+        private Point _dragGrabOffset;
+
+        private long _suppressClipboardUntilTicks;
+        private int _eyeCareElapsedSeconds;
+        private int _eyeCareBreakRemaining;
+        private bool _eyeCareBreakActive;
+
+        private int CurrentEyeW
+        {
+            get { return Math.Max(46, (int)Math.Round(BaseEyeW * _eyeSettings.EyeScale)); }
+        }
+
+        private int CurrentEyeH
+        {
+            get { return Math.Max(24, (int)Math.Round(BaseEyeH * _eyeSettings.EyeScale)); }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                // WS_EX_TOOLWINDOW hides floating dock cleanly from Windows Alt+Tab switcher
+                cp.ExStyle |= 0x00000080;
+                return cp;
+            }
+        }
+
+        public EyeDockForm()
+        {
+            _store = new FileIndexStore();
+            _monitor = new SystemMonitor();
+            _eyeSettings = _store.LoadSettings();
+
+            Text = "EyeDock v5.0";
+            FormBorderStyle = FormBorderStyle.None;
+            TopMost = true;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = ColTransparent;
+            TransparencyKey = ColTransparent;
+            DoubleBuffered = true;
+            KeyPreview = true;
+            AllowDrop = true;
+
+            BuildUi();
+            BuildMenusAndTray();
+            AttachDropRecursive(this);
+
+            _collapseTimer = new System.Windows.Forms.Timer();
+            _collapseTimer.Interval = 440;
+            _collapseTimer.Tick += OnCollapseTimerTick;
+
+            _guardTimer = new System.Windows.Forms.Timer();
+            _guardTimer.Interval = 3500;
+            _guardTimer.Tick += OnGuardTimerTick;
+            _guardTimer.Start();
+
+            _tickTimer = new System.Windows.Forms.Timer();
+            _tickTimer.Interval = 16;
+            _tickTimer.Tick += OnFrameTick;
+            _tickTimer.Start();
+
+            _clipDebounceTimer = new System.Windows.Forms.Timer();
+            _clipDebounceTimer.Interval = 110;
+            _clipDebounceTimer.Tick += OnClipboardDebounceTick;
+
+            _eyeCareTimer = new System.Windows.Forms.Timer();
+            _eyeCareTimer.Interval = 1000;
+            _eyeCareTimer.Tick += OnEyeCareSecondTick;
+            _eyeCareTimer.Start();
+
+            UpdateLayoutBounds();
+
+            // Start real-time FileSystemWatchers on Downloads, Desktop, Pictures, Documents
+            _store.StartRealtimeWatchers(delegate
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (IsDisposed) return;
+                        UpdateCounts();
+                        if (_expanded && !string.IsNullOrEmpty(_activeCategory)) RenderList();
+                    });
+                }
+                catch { }
+            });
+
+            bool needsScan = !_store.HasAnyItems() ||
+                             _store.IndexVersion < FileIndexStore.CurrentIndexVersion ||
+                             (DateTime.UtcNow - new DateTime(_store.LastScanUtcTicks, DateTimeKind.Utc)).TotalHours > 24.0;
+            if (needsScan)
+            {
+                TriggerScan();
+            }
+            else
+            {
+                UpdateCounts();
+                RebuildFilterChips();
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                bool ok = NativeMethods.RegisterHotKey(Handle, HotkeyIdPrimary, NativeMethods.MOD_ALT, NativeMethods.VK_SPACE);
+                if (!ok)
+                {
+                    if (NativeMethods.RegisterHotKey(Handle, HotkeyIdFallback, NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT, NativeMethods.VK_SPACE))
+                    {
+                        _activeHotkeyLabel = "Ctrl+Shift+Space";
+                    }
+                }
+                else
+                {
+                    // Also register Ctrl+Shift+Space as secondary convenience shortcut
+                    NativeMethods.RegisterHotKey(Handle, HotkeyIdFallback, NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT, NativeMethods.VK_SPACE);
+                }
+            }
+            catch { }
+
+            try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
+            if (_trayIcon != null)
+            {
+                _trayIcon.Text = string.Format("EyeDock v5.0 ({0} للبحث السريع)", _activeHotkeyLabel);
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_HOTKEY)
+            {
+                int id = m.WParam.ToInt32();
+                if (id == HotkeyIdPrimary || id == HotkeyIdFallback)
+                {
+                    if (!_autoPaused)
+                    {
+                        Opacity = 1.0;
+                        Show();
+                        TopMost = true;
+                        string targetCat = string.IsNullOrEmpty(_activeCategory) ? "apps" : _activeCategory;
+                        ShowCategory(targetCat);
+                        Activate();
+                        _searchBox.Focus();
+                        _searchBox.SelectAll();
+                    }
+                    return;
+                }
+            }
+            else if (m.Msg == NativeMethods.WM_CLIPBOARDUPDATE)
+            {
+                if (_eyeSettings.ClipboardEnabled && DateTime.UtcNow.Ticks >= _suppressClipboardUntilTicks)
+                {
+                    _clipDebounceTimer.Stop();
+                    _clipDebounceTimer.Start();
+                }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        private void OnClipboardDebounceTick(object sender, EventArgs e)
+        {
+            _clipDebounceTimer.Stop();
+            if (!_eyeSettings.ClipboardEnabled || DateTime.UtcNow.Ticks < _suppressClipboardUntilTicks) return;
+
+            bool captured = false;
+            try
+            {
+                if (Clipboard.ContainsFileDropList())
+                {
+                    StringCollection files = Clipboard.GetFileDropList();
+                    captured = _store.CaptureClipboardFiles(files);
+                }
+                else if (Clipboard.ContainsText())
+                {
+                    string txt = Clipboard.GetText();
+                    captured = _store.CaptureClipboardText(txt);
+                }
+            }
+            catch { }
+
+            if (captured)
+            {
+                UpdateCounts();
+                if (_expanded && (_activeCategory == "clipboard" || _searchAllCategories))
+                {
+                    RenderList();
+                }
+            }
+        }
+
+        // -- Spotlight Keyboard Workflow --
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (_expanded)
+            {
+                if (keyData == Keys.Escape)
+                {
+                    if (_previewOverlay != null && _previewOverlay.Visible)
+                    {
+                        CloseQuickLook();
+                        return true;
+                    }
+                    if (_searchBox.Text.Length > 0)
+                    {
+                        _searchBox.Text = "";
+                        return true;
+                    }
+                    Collapse();
+                    return true;
+                }
+
+                if (!_customizeOpen && !string.IsNullOrEmpty(_activeCategory))
+                {
+                    if (keyData == Keys.Down)
+                    {
+                        if (_previewOverlay.Visible) CloseQuickLook();
+                        _cardList.SelectRelative(1);
+                        return true;
+                    }
+                    if (keyData == Keys.Up)
+                    {
+                        if (_previewOverlay.Visible) CloseQuickLook();
+                        _cardList.SelectRelative(-1);
+                        return true;
+                    }
+                    if (keyData == Keys.Enter || keyData == (Keys.Control | Keys.Enter))
+                    {
+                        IndexedItem sel = _previewOverlay.Visible ? _previewItem : _cardList.GetSelectedOrFirstItem();
+                        if (sel != null)
+                        {
+                            if ((keyData & Keys.Control) != 0) RevealInExplorer(sel.Path);
+                            else ActivateCardItem(sel);
+                        }
+                        return true;
+                    }
+                    if (keyData == Keys.F3 || keyData == (Keys.Alt | Keys.P))
+                    {
+                        if (_previewOverlay.Visible) CloseQuickLook();
+                        else
+                        {
+                            IndexedItem sel = _cardList.GetSelectedOrFirstItem();
+                            if (sel != null) OpenQuickLook(sel);
+                        }
+                        return true;
+                    }
+                    if (keyData == (Keys.Control | Keys.P))
+                    {
+                        IndexedItem sel = _previewOverlay.Visible ? _previewItem : _cardList.GetSelectedOrFirstItem();
+                        if (sel != null && !string.IsNullOrEmpty(sel.Path))
+                        {
+                            bool nowPin = _store.TogglePin(sel.Path);
+                            ShowFlashStatus(nowPin ? "📌 تم التثبيت في الأعلى ✓" : "تم إلغاء التثبيت", ColSuccess);
+                            RenderList();
+                        }
+                        return true;
+                    }
+                    if (keyData == (Keys.Control | Keys.Shift | Keys.C))
+                    {
+                        IndexedItem sel = _previewOverlay.Visible ? _previewItem : _cardList.GetSelectedOrFirstItem();
+                        if (sel != null) CopyItemDirectlyToClipboard(sel);
+                        return true;
+                    }
+                    if (keyData == (Keys.Control | Keys.D))
+                    {
+                        IndexedItem sel = _previewOverlay.Visible ? _previewItem : _cardList.GetSelectedOrFirstItem();
+                        if (sel != null && sel.ActionKind == CardActionKind.NormalFile && (File.Exists(sel.Path) || Directory.Exists(sel.Path)))
+                        {
+                            _store.AddPathsToShelf(new string[] { sel.Path });
+                            UpdateCounts();
+                            ShowFlashStatus("🧲 تمت الإضافة إلى الرف السريع ✓", ColCyan);
+                        }
+                        return true;
+                    }
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // -- Magnetic Drag & Drop onto Eye or Dock --
+
+        private void AttachDropRecursive(Control ctrl)
+        {
+            ctrl.AllowDrop = true;
+            ctrl.DragEnter += OnAnyDragEnter;
+            ctrl.DragOver += OnAnyDragOver;
+            ctrl.DragLeave += OnAnyDragLeave;
+            ctrl.DragDrop += OnAnyDragDrop;
+            for (int i = 0; i < ctrl.Controls.Count; i++)
+            {
+                AttachDropRecursive(ctrl.Controls[i]);
+            }
+        }
+
+        private void OnAnyDragEnter(object sender, DragEventArgs e)
+        {
+            if (_isDraggingOutCard) return;
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) ||
+                e.Data.GetDataPresent(DataFormats.UnicodeText) ||
+                e.Data.GetDataPresent(DataFormats.Text))
+            {
+                e.Effect = DragDropEffects.Copy;
+                _isDropHovering = true;
+                _collapseTimer.Stop();
+                Opacity = 1.0;
+                if (!_expanded || _activeCategory != "shelf")
+                {
+                    ExpandBar();
+                    ShowCategory("shelf");
+                }
+                ShowFlashStatus("🧲 أفلت الملفات هنا لحفظها في الرف السريع!", ColCyan);
+                _eyePanel.Invalidate();
+            }
+            else
+            {
+                e.Effect = DragDropEffects.None;
+            }
+        }
+
+        private void OnAnyDragOver(object sender, DragEventArgs e)
+        {
+            if (_isDraggingOutCard) return;
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) ||
+                e.Data.GetDataPresent(DataFormats.UnicodeText) ||
+                e.Data.GetDataPresent(DataFormats.Text))
+            {
+                e.Effect = DragDropEffects.Copy;
+                _collapseTimer.Stop();
+            }
+        }
+
+        private void OnAnyDragLeave(object sender, EventArgs e)
+        {
+            if (_isDropHovering && !Bounds.Contains(Cursor.Position))
+            {
+                _isDropHovering = false;
+                _eyePanel.Invalidate();
+                _collapseTimer.Start();
+            }
+        }
+
+        private void OnAnyDragDrop(object sender, DragEventArgs e)
+        {
+            _isDropHovering = false;
+            _eyePanel.Invalidate();
+            if (_isDraggingOutCard) return;
+
+            try
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    int count = _store.AddPathsToShelf(paths);
+                    if (count > 0)
+                    {
+                        UpdateCounts();
+                        TriggerBlink();
+                        ShowCategory("shelf");
+                        RenderList();
+                        ShowFlashStatus(string.Format("🧲 تمت إضافة {0} إلى الرف السريع ✓", count), ColCyan);
+                    }
+                }
+                else if (e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text))
+                {
+                    string txt = (e.Data.GetData(DataFormats.UnicodeText) ?? e.Data.GetData(DataFormats.Text) ?? "").ToString();
+                    if (_store.CaptureClipboardText(txt))
+                    {
+                        UpdateCounts();
+                        TriggerBlink();
+                        ShowCategory("clipboard");
+                        RenderList();
+                        ShowFlashStatus("📋 تم حفظ النص في الحافظة الذكية ✓", ColSuccess);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // -- 20-20-20 Smart Eye Care Guardian --
+
+        private void OnEyeCareSecondTick(object sender, EventArgs e)
+        {
+            if (_autoPaused)
+            {
+                return;
+            }
+
+            if (_eyeCareBreakActive)
+            {
+                _eyeCareBreakRemaining--;
+                if (_eyeCareBreakRemaining <= 0)
+                {
+                    DismissEyeCareBreak();
+                    ShowFlashStatus("✨ انتهت استراحة العين — دمت بصحة!", ColSuccess);
+                }
+                else
+                {
+                    _eyeCareLabel.Text = string.Format("👁️ راحة للعين (20-20-20): انظر لبعيد لمدة {0} ثانية ✨", _eyeCareBreakRemaining);
+                    if (_eyeCareBreakRemaining % 4 == 0) TriggerBlink();
+                }
+                return;
+            }
+
+            if (!_eyeSettings.EyeCareEnabled) return;
+
+            _eyeCareElapsedSeconds++;
+            int targetSec = Math.Max(5, _eyeSettings.EyeCareMinutes) * 60;
+            if (_eyeCareElapsedSeconds >= targetSec)
+            {
+                StartEyeCareBreak();
+            }
+        }
+
+        private void StartEyeCareBreak()
+        {
+            _eyeCareElapsedSeconds = 0;
+            _eyeCareBreakActive = true;
+            _eyeCareBreakRemaining = 20;
+            _eyeCareLabel.Text = "👁️ راحة للعين (20-20-20): انظر لبعيد لمدة 20 ثانية ✨";
+            Opacity = 1.0;
+            TriggerBlink();
+            UpdateLayoutBounds();
+        }
+
+        private void DismissEyeCareBreak()
+        {
+            _eyeCareBreakActive = false;
+            _eyeCareElapsedSeconds = 0;
+            UpdateLayoutBounds();
+        }
+
+        // -- Context Menus & System Tray --
+
+        private void BuildMenusAndTray()
+        {
+            _eyeMenu = new ContextMenuStrip();
+            _eyeMenu.RightToLeft = RightToLeft.Yes;
+            _eyeMenu.Items.Add("🎨 استوديو تخصيص العين والإعدادات", null, delegate { OpenCustomizePanel(); });
+            _eyeMenu.Items.Add("🧲 فتح الرف السريع (Drop Shelf)", null, delegate { ExpandBar(); ShowCategory("shelf"); });
+            _eyeMenu.Items.Add("📋 فتح الحافظة الذكية", null, delegate { ExpandBar(); ShowCategory("clipboard"); });
+            _eyeMenu.Items.Add("👁️ استراحة راحة العين الآن (20 ثانية)", null, delegate { StartEyeCareBreak(); });
+            _eyeMenu.Items.Add(new ToolStripSeparator());
+            _eyeMenu.Items.Add("📍 موضع العين: أعلى المنتصف", null, delegate { SnapEyePreset("center"); });
+            _eyeMenu.Items.Add("↗ موضع العين: أعلى اليمين", null, delegate { SnapEyePreset("right"); });
+            _eyeMenu.Items.Add("↖ موضع العين: أعلى اليسار", null, delegate { SnapEyePreset("left"); });
+            _eyeMenu.Items.Add(new ToolStripSeparator());
+            _eyeMenu.Items.Add("↻ إعادة فحص الأقراص بالكامل", null, delegate { TriggerScan(); });
+            _eyeMenu.Items.Add("📂 فتح مجلد بيانات EyeDock", null, delegate { OpenPath(_store.DataDir); });
+            _eyeMenu.Items.Add(new ToolStripSeparator());
+            _eyeMenu.Items.Add("✕ إغلاق EyeDock", null, delegate { ExitApp(); });
+            _eyePanel.ContextMenuStrip = _eyeMenu;
+
+            _itemMenu = new ContextMenuStrip();
+            _itemMenu.RightToLeft = RightToLeft.Yes;
+            _itemMenu.Opening += delegate
+            {
+                _itemMenu.Items.Clear();
+                if (_contextTargetItem == null) return;
+                IndexedItem target = _contextTargetItem;
+
+                if (target.ActionKind == CardActionKind.ClipboardText ||
+                    target.ActionKind == CardActionKind.ClipboardColor ||
+                    target.ActionKind == CardActionKind.ClipboardLink)
+                {
+                    _itemMenu.Items.Add("📋 نسخ النص للحافظة", null, delegate { ActivateCardItem(target); });
+                    if (target.ActionKind == CardActionKind.ClipboardLink)
+                    {
+                        _itemMenu.Items.Add("🌐 فتح الرابط في المتصفح", null, delegate
+                        {
+                            string u = (target.ExtraPayload ?? "").Trim();
+                            if (u.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) u = "https://" + u;
+                            OpenPath(u);
+                        });
+                    }
+                    _itemMenu.Items.Add("👁 معاينة النص كاملاً", null, delegate { OpenQuickLook(target); });
+                    _itemMenu.Items.Add("📌 تثبيت / إلغاء التثبيت", null, delegate
+                    {
+                        _store.TogglePin(target.Path);
+                        RenderList();
+                    });
+                    _itemMenu.Items.Add(new ToolStripSeparator());
+                    _itemMenu.Items.Add("🗑 حذف من الحافظة", null, delegate
+                    {
+                        _store.RemoveClipboardById(target.Path);
+                        UpdateCounts();
+                        RenderList();
+                    });
+                    return;
+                }
+
+                _itemMenu.Items.Add("▶ فتح / تشغيل", null, delegate { ActivateCardItem(target); });
+                _itemMenu.Items.Add("👁 معاينة سريعة (F3)", null, delegate { OpenQuickLook(target); });
+                _itemMenu.Items.Add("📌 تثبيت / إلغاء التثبيت (Ctrl+P)", null, delegate
+                {
+                    _store.TogglePin(target.Path);
+                    RenderList();
+                });
+
+                bool realDiskItem = !string.IsNullOrEmpty(target.Path) &&
+                                    !target.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) &&
+                                    (File.Exists(target.Path) || Directory.Exists(target.Path));
+                if (realDiskItem)
+                {
+                    _itemMenu.Items.Add("📎 نسخ الملف للصق المباشر (Ctrl+Shift+C)", null, delegate
+                    {
+                        CopyItemDirectlyToClipboard(target);
+                    });
+                    if (_activeCategory != "shelf")
+                    {
+                        _itemMenu.Items.Add("🧲 إرسال إلى الرف السريع (Ctrl+D)", null, delegate
+                        {
+                            _store.AddPathsToShelf(new string[] { target.Path });
+                            UpdateCounts();
+                            ShowFlashStatus("🧲 أُضيف إلى الرف السريع ✓", ColCyan);
+                        });
+                    }
+                    else
+                    {
+                        _itemMenu.Items.Add("✕ إزالة من الرف السريع", null, delegate
+                        {
+                            _store.RemoveFromShelf(target.Path);
+                            UpdateCounts();
+                            RenderList();
+                        });
+                    }
+                }
+
+                _itemMenu.Items.Add("📂 فتح موقع الملف (Ctrl+Enter)", null, delegate { RevealInExplorer(target.Path); });
+                _itemMenu.Items.Add("📋 نسخ المسار كنص", null, delegate
+                {
+                    SafeSetClipboardText(target.Path);
+                    ShowFlashStatus("📋 تم نسخ المسار ✓", ColSuccess);
+                });
+            };
+
+            _trayIcon = new NotifyIcon();
+            _trayIcon.Text = "EyeDock v5.0 (Alt+Space للبحث السريع)";
+            try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { _trayIcon.Icon = SystemIcons.Application; }
+            _trayIcon.ContextMenuStrip = _eyeMenu;
+            _trayIcon.Visible = true;
+            _trayIcon.MouseClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left && !_autoPaused)
+                {
+                    Opacity = 1.0;
+                    Show();
+                    ExpandBar();
+                }
+            };
+        }
+
+        private void SnapEyePreset(string preset)
+        {
+            Rectangle wa = Screen.PrimaryScreen.Bounds;
+            if (preset == "center")
+            {
+                _eyeSettings.HasCustomPos = false;
+                _eyeSettings.CustomX = -1;
+                _eyeSettings.CustomY = -1;
+            }
+            else if (preset == "right")
+            {
+                _eyeSettings.HasCustomPos = true;
+                _eyeSettings.CustomX = wa.Right - CurrentEyeW - 220;
+                _eyeSettings.CustomY = wa.Top + 3;
+            }
+            else if (preset == "left")
+            {
+                _eyeSettings.HasCustomPos = true;
+                _eyeSettings.CustomX = wa.Left + 220;
+                _eyeSettings.CustomY = wa.Top + 3;
+            }
+            _store.SaveSettings(_eyeSettings);
+            UpdateLayoutBounds();
+        }
+
+        // -- Build Complete UI --
+
+        private void BuildUi()
+        {
+            // 1. Top Floating Living Eye Pill
+            _eyePanel = new SmoothPanel();
+            _eyePanel.Size = new Size(CurrentEyeW, CurrentEyeH);
+            _eyePanel.BackColor = ColTransparent;
+            _eyePanel.Cursor = Cursors.Hand;
+            _eyePanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                Color iris = _eyeCareBreakActive ? Color.FromArgb(48, 209, 88) : Color.FromArgb(_eyeSettings.ColorArgb);
+                EyeRenderer.DrawEye(
+                    e.Graphics,
+                    new RectangleF(0, 0, _eyePanel.Width, _eyePanel.Height),
+                    _eyeSettings.Shape,
+                    iris,
+                    _lookX, _lookY, _blinkAmount, _eyeHovered, _eyeGlowPhase,
+                    _eyeHoldProgress, _isDraggingEye, _isDropHovering);
+            };
+            _eyePanel.MouseEnter += delegate
+            {
+                if (_autoPaused || _isDraggingEye) return;
+                _collapseTimer.Stop();
+                Opacity = 1.0;
+                _eyeHovered = true;
+                _eyePanel.Invalidate();
+                ExpandBar();
+            };
+            _eyePanel.MouseLeave += delegate
+            {
+                if (!_isDraggingEye) _collapseTimer.Start();
+            };
+            _eyePanel.MouseDown += delegate(object s, MouseEventArgs me)
+            {
+                if (me.Button != MouseButtons.Left) return;
+                _collapseTimer.Stop();
+                _eyeMouseDown = true;
+                _isDraggingEye = false;
+                _eyePressStartTicks = DateTime.UtcNow.Ticks;
+                _eyeHoldProgress = 0.08f;
+                Point cur = Cursor.Position;
+                Point eyeScr = _eyePanel.PointToScreen(Point.Empty);
+                _dragGrabOffset = new Point(cur.X - eyeScr.X, cur.Y - eyeScr.Y);
+                _eyePanel.Invalidate();
+            };
+            Controls.Add(_eyePanel);
+
+            // 1B. Non-Intrusive 20-20-20 Eye Care Floating Micro-Pill
+            _eyeCareBanner = new SmoothPanel();
+            _eyeCareBanner.Size = new Size(EyeCareBannerW, EyeCareBannerH);
+            _eyeCareBanner.BackColor = ColTransparent;
+            _eyeCareBanner.Visible = false;
+            _eyeCareBanner.Paint += delegate(object s, PaintEventArgs e)
+            {
+                GraphicsHelper.DrawGlassSheet(e.Graphics, _eyeCareBanner.Width, _eyeCareBanner.Height, 16f, ColSuccess, Color.FromArgb(160, ColSuccess));
+            };
+
+            PillButton skipCareBtn = new PillButton();
+            skipCareBtn.Text = "تخطي ✕";
+            skipCareBtn.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            skipCareBtn.Size = new Size(62, 22);
+            skipCareBtn.Location = new Point(10, 6);
+            skipCareBtn.CornerRadius = 9;
+            skipCareBtn.Click += delegate { DismissEyeCareBreak(); };
+            _eyeCareBanner.Controls.Add(skipCareBtn);
+
+            _eyeCareLabel = new Label();
+            _eyeCareLabel.Text = "👁️ راحة للعين (20-20-20): انظر لبعيد لمدة 20 ثانية ✨";
+            _eyeCareLabel.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _eyeCareLabel.ForeColor = Color.FromArgb(190, 255, 215);
+            _eyeCareLabel.BackColor = Color.Transparent;
+            _eyeCareLabel.RightToLeft = RightToLeft.Yes;
+            _eyeCareLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _eyeCareLabel.Size = new Size(EyeCareBannerW - 84, 24);
+            _eyeCareLabel.Location = new Point(76, 5);
+            _eyeCareBanner.Controls.Add(_eyeCareLabel);
+            Controls.Add(_eyeCareBanner);
+
+            // 2. Category Dock Bar (7 Categories!)
+            _barPanel = new SmoothPanel();
+            _barPanel.Size = new Size(DockW, BarH);
+            _barPanel.BackColor = ColTransparent;
+            _barPanel.Visible = false;
+            _barPanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                Color aura = string.IsNullOrEmpty(_activeCategory)
+                    ? Color.FromArgb(_eyeSettings.ColorArgb)
+                    : FileIndexStore.GetCategoryMeta(_activeCategory).Accent;
+                GraphicsHelper.DrawGlassSheet(e.Graphics, _barPanel.Width, _barPanel.Height, 22f, aura, Color.FromArgb(72, 76, 96));
+            };
+
+            Label closeLbl = new Label();
+            closeLbl.Text = "✕";
+            closeLbl.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            closeLbl.ForeColor = ColMuted;
+            closeLbl.BackColor = Color.Transparent;
+            closeLbl.AutoSize = true;
+            closeLbl.Location = new Point(14, 8);
+            closeLbl.Cursor = Cursors.Hand;
+            closeLbl.Click += delegate { ExitApp(); };
+            closeLbl.MouseEnter += delegate { closeLbl.ForeColor = ColDanger; };
+            closeLbl.MouseLeave += delegate { closeLbl.ForeColor = ColMuted; };
+            _barPanel.Controls.Add(closeLbl);
+
+            Label rescanLbl = new Label();
+            rescanLbl.Text = "↻ فحص";
+            rescanLbl.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            rescanLbl.ForeColor = ColAccent;
+            rescanLbl.BackColor = Color.Transparent;
+            rescanLbl.AutoSize = true;
+            rescanLbl.Location = new Point(36, 8);
+            rescanLbl.Cursor = Cursors.Hand;
+            rescanLbl.Click += delegate { TriggerScan(); };
+            _barPanel.Controls.Add(rescanLbl);
+
+            Label styleLbl = new Label();
+            styleLbl.Text = "🎨 استوديو العين";
+            styleLbl.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            styleLbl.ForeColor = Color.FromArgb(245, 158, 11);
+            styleLbl.BackColor = Color.Transparent;
+            styleLbl.AutoSize = true;
+            styleLbl.Location = new Point(92, 8);
+            styleLbl.Cursor = Cursors.Hand;
+            styleLbl.Click += delegate { ToggleCustomizePanel(); };
+            _barPanel.Controls.Add(styleLbl);
+
+            _statusLabel = new Label();
+            _statusLabel.Text = "جاهز • EyeDock v5.0";
+            _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
+            _statusLabel.ForeColor = ColMuted;
+            _statusLabel.BackColor = Color.Transparent;
+            _statusLabel.RightToLeft = RightToLeft.Yes;
+            _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _statusLabel.Size = new Size(340, 18);
+            _statusLabel.Location = new Point(DockW - 354, 8);
+            _barPanel.Controls.Add(_statusLabel);
+
+            int catCount = FileIndexStore.Categories.Length; // 7 categories
+            int boxW = 88;
+            int boxH = 53;
+            int gap = 7;
+            int startX = (DockW - (catCount * boxW + (catCount - 1) * gap)) / 2;
+
+            for (int i = 0; i < catCount; i++)
+            {
+                int visualIdx = (catCount - 1) - i;
+                CategoryMeta cat = FileIndexStore.Categories[i];
+                string catKey = cat.Key;
+
+                SmoothPanel box = new SmoothPanel();
+                box.Size = new Size(boxW, boxH);
+                box.Location = new Point(startX + visualIdx * (boxW + gap), 32);
+                box.Cursor = Cursors.Hand;
+                box.Tag = catKey;
+                box.BackColor = Color.Transparent;
+                box.Paint += delegate(object s, PaintEventArgs e)
+                {
+                    Graphics g = e.Graphics;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    bool active = catKey == _activeCategory && !_customizeOpen;
+                    Color topC = active ? Color.FromArgb(68, cat.Accent.R, cat.Accent.G, cat.Accent.B) : Color.FromArgb(34, 36, 48);
+                    Color botC = active ? cat.GlowBg : Color.FromArgb(22, 24, 32);
+                    Color bdrC = active ? cat.Accent : Color.FromArgb(56, 58, 74);
+
+                    using (GraphicsPath bp = GraphicsHelper.CreateRoundedRect(0.5f, 0.5f, box.Width - 1.5f, box.Height - 1.5f, 14f))
+                    using (LinearGradientBrush br = new LinearGradientBrush(new PointF(0, 0), new PointF(0, box.Height), topC, botC))
+                    using (Pen pn = new Pen(bdrC, active ? 1.6f : 1f))
+                    {
+                        g.FillPath(br, bp);
+                        g.DrawPath(pn, bp);
+                    }
+
+                    if (active)
+                    {
+                        using (GraphicsPath ind = GraphicsHelper.CreateRoundedRect((box.Width - 28f) / 2f, box.Height - 4.5f, 28f, 3f, 1.5f))
+                        using (SolidBrush indBr = new SolidBrush(cat.Accent))
+                        {
+                            g.FillPath(indBr, ind);
+                        }
+                    }
+                };
+
+                Label titleLbl = new Label();
+                titleLbl.Text = string.Format("{0} {1}", cat.Icon, cat.Label);
+                titleLbl.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+                titleLbl.ForeColor = ColText;
+                titleLbl.BackColor = Color.Transparent;
+                titleLbl.TextAlign = ContentAlignment.MiddleCenter;
+                titleLbl.Size = new Size(boxW - 4, 24);
+                titleLbl.Location = new Point(2, 5);
+                titleLbl.Cursor = Cursors.Hand;
+
+                Label countLbl = new Label();
+                countLbl.Text = "0";
+                countLbl.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+                countLbl.ForeColor = cat.Accent;
+                countLbl.BackColor = Color.Transparent;
+                countLbl.TextAlign = ContentAlignment.MiddleCenter;
+                countLbl.Size = new Size(boxW - 4, 18);
+                countLbl.Location = new Point(2, 29);
+                countLbl.Cursor = Cursors.Hand;
+
+                box.Controls.Add(titleLbl);
+                box.Controls.Add(countLbl);
+
+                EventHandler enterHandler = delegate { ShowCategory(catKey); };
+                box.MouseEnter += enterHandler;
+                titleLbl.MouseEnter += enterHandler;
+                countLbl.MouseEnter += enterHandler;
+                box.Click += enterHandler;
+                titleLbl.Click += enterHandler;
+                countLbl.Click += enterHandler;
+
+                _catBoxes[catKey] = box;
+                _catCountLabels[catKey] = countLbl;
+                _barPanel.Controls.Add(box);
+            }
+
+            AttachHoverRecursive(_barPanel);
+            Controls.Add(_barPanel);
+
+            // 3. Eye Customization & Preferences Studio Panel (v5.0)
+            BuildCustomizePanel();
+
+            // 4. Dropdown Search, Virtualized Card Panel & Quick-Look Drawer
+            _dropdownPanel = new SmoothPanel();
+            _dropdownPanel.Size = new Size(DockW, PanelH);
+            _dropdownPanel.BackColor = ColTransparent;
+            _dropdownPanel.Visible = false;
+            _dropdownPanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                Color aura = string.IsNullOrEmpty(_activeCategory)
+                    ? ColAccent
+                    : FileIndexStore.GetCategoryMeta(_activeCategory).Accent;
+                GraphicsHelper.DrawGlassSheet(e.Graphics, _dropdownPanel.Width, _dropdownPanel.Height, 22f, aura, Color.FromArgb(72, 76, 96));
+            };
+
+            _panelTitleLabel = new Label();
+            _panelTitleLabel.Font = new Font("Segoe UI", 10.8f, FontStyle.Bold);
+            _panelTitleLabel.ForeColor = ColText;
+            _panelTitleLabel.BackColor = Color.Transparent;
+            _panelTitleLabel.RightToLeft = RightToLeft.Yes;
+            _panelTitleLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _panelTitleLabel.Size = new Size(230, 24);
+            _panelTitleLabel.Location = new Point(DockW - 244, 10);
+            _dropdownPanel.Controls.Add(_panelTitleLabel);
+
+            _panelHintLabel = new Label();
+            _panelHintLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
+            _panelHintLabel.ForeColor = ColMuted;
+            _panelHintLabel.BackColor = Color.Transparent;
+            _panelHintLabel.RightToLeft = RightToLeft.Yes;
+            _panelHintLabel.TextAlign = ContentAlignment.MiddleRight;
+            _panelHintLabel.Size = new Size(380, 24);
+            _panelHintLabel.Location = new Point(14, 10);
+            _dropdownPanel.Controls.Add(_panelHintLabel);
+
+            _scopeToggleBtn = new PillButton();
+            _scopeToggleBtn.Text = "بحث: الفئة";
+            _scopeToggleBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _scopeToggleBtn.Size = new Size(94, 32);
+            _scopeToggleBtn.Location = new Point(14, 40);
+            _scopeToggleBtn.CornerRadius = 12;
+            _scopeToggleBtn.Click += delegate
+            {
+                _searchAllCategories = !_searchAllCategories;
+                _scopeToggleBtn.Text = _searchAllCategories ? "بحث: الكل ✦" : "بحث: الفئة";
+                _scopeToggleBtn.FillColor = _searchAllCategories ? Color.FromArgb(24, 48, 82) : ColPill;
+                _scopeToggleBtn.BorderColor = _searchAllCategories ? ColAccent : ColBorder;
+                _scopeToggleBtn.TextColor = _searchAllCategories ? Color.FromArgb(130, 200, 255) : ColText;
+                _scopeToggleBtn.Invalidate();
+                RebuildFilterChips();
+                RenderList();
+            };
+            _dropdownPanel.Controls.Add(_scopeToggleBtn);
+
+            SmoothPanel searchWrap = new SmoothPanel();
+            searchWrap.Size = new Size(DockW - 130, 32);
+            searchWrap.Location = new Point(116, 40);
+            searchWrap.BackColor = Color.Transparent;
+            searchWrap.Paint += delegate(object s, PaintEventArgs e)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                GraphicsHelper.FillAndStrokeRounded(e.Graphics, 0.5f, 0.5f, searchWrap.Width - 1.5f, searchWrap.Height - 1.5f, 12f, ColCard, ColBorder, 1f);
+            };
+
+            _clearSearchBtn = new Label();
+            _clearSearchBtn.Text = "✕";
+            _clearSearchBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _clearSearchBtn.ForeColor = ColMuted;
+            _clearSearchBtn.BackColor = ColCard;
+            _clearSearchBtn.TextAlign = ContentAlignment.MiddleCenter;
+            _clearSearchBtn.Size = new Size(22, 22);
+            _clearSearchBtn.Location = new Point(8, 5);
+            _clearSearchBtn.Cursor = Cursors.Hand;
+            _clearSearchBtn.Visible = false;
+            _clearSearchBtn.Click += delegate { _searchBox.Text = ""; _searchBox.Focus(); };
+            searchWrap.Controls.Add(_clearSearchBtn);
+
+            Label searchIcon = new Label();
+            searchIcon.Text = "🔍";
+            searchIcon.Font = new Font("Segoe UI Emoji", 9.5f, FontStyle.Regular);
+            searchIcon.ForeColor = ColMuted;
+            searchIcon.BackColor = ColCard;
+            searchIcon.TextAlign = ContentAlignment.MiddleCenter;
+            searchIcon.Size = new Size(24, 22);
+            searchIcon.Location = new Point(searchWrap.Width - 30, 5);
+            searchWrap.Controls.Add(searchIcon);
+
+            _searchBox = new TextBox();
+            _searchBox.BorderStyle = BorderStyle.None;
+            _searchBox.BackColor = ColCard;
+            _searchBox.ForeColor = ColText;
+            _searchBox.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+            _searchBox.RightToLeft = RightToLeft.Yes;
+            _searchBox.Size = new Size(searchWrap.Width - 68, 20);
+            _searchBox.Location = new Point(34, 7);
+            _searchBox.TextChanged += delegate
+            {
+                bool hasText = _searchBox.Text.Length > 0;
+                _searchPlaceholder.Visible = !hasText;
+                _clearSearchBtn.Visible = hasText;
+                if (_previewOverlay != null && _previewOverlay.Visible) CloseQuickLook();
+                RenderList();
+            };
+            _searchBox.MouseDown += delegate { Activate(); _searchBox.Focus(); };
+            searchWrap.Controls.Add(_searchBox);
+
+            _searchPlaceholder = new Label();
+            _searchPlaceholder.Text = "ابحث عن ملف، أو احسب معادلة (150*3.5)، أو اكتب > للأوامر السريعة...";
+            _searchPlaceholder.Font = new Font("Segoe UI", 8.4f, FontStyle.Regular);
+            _searchPlaceholder.ForeColor = ColMuted;
+            _searchPlaceholder.BackColor = ColCard;
+            _searchPlaceholder.RightToLeft = RightToLeft.Yes;
+            _searchPlaceholder.TextAlign = ContentAlignment.MiddleLeft;
+            _searchPlaceholder.Size = new Size(searchWrap.Width - 70, 20);
+            _searchPlaceholder.Location = new Point(34, 6);
+            _searchPlaceholder.Cursor = Cursors.IBeam;
+            _searchPlaceholder.Click += delegate { Activate(); _searchBox.Focus(); };
+            searchWrap.Controls.Add(_searchPlaceholder);
+            _searchPlaceholder.BringToFront();
+
+            _dropdownPanel.Controls.Add(searchWrap);
+
+            _filterBar = new FlowLayoutPanel();
+            _filterBar.FlowDirection = FlowDirection.RightToLeft;
+            _filterBar.WrapContents = false;
+            _filterBar.AutoScroll = false;
+            _filterBar.BackColor = Color.Transparent;
+            _filterBar.Size = new Size(DockW - 28, 28);
+            _filterBar.Location = new Point(14, 78);
+            _dropdownPanel.Controls.Add(_filterBar);
+
+            _extFilterBar = new FlowLayoutPanel();
+            _extFilterBar.FlowDirection = FlowDirection.RightToLeft;
+            _extFilterBar.WrapContents = false;
+            _extFilterBar.AutoScroll = false;
+            _extFilterBar.BackColor = Color.Transparent;
+            _extFilterBar.Size = new Size(DockW - 28, 26);
+            _extFilterBar.Location = new Point(14, 108);
+            _extFilterBar.Visible = false;
+            _dropdownPanel.Controls.Add(_extFilterBar);
+
+            _cardList = new VirtualCardList();
+            _cardList.Size = new Size(DockW - 28, 4 * VirtualCardList.ItemStride + 8);
+            _cardList.Location = new Point(14, 114);
+            _cardList.ItemLeftClicked += delegate(IndexedItem it) { ActivateCardItem(it); };
+            _cardList.ItemRightClicked += delegate(IndexedItem it, Point screenPt)
+            {
+                _contextTargetItem = it;
+                _collapseTimer.Stop();
+                _itemMenu.Show(screenPt);
+            };
+            _cardList.ItemPreviewRequested += delegate(IndexedItem it) { OpenQuickLook(it); };
+            _cardList.DragOutStateChanged += delegate(bool dragging)
+            {
+                _isDraggingOutCard = dragging;
+                if (dragging)
+                {
+                    _collapseTimer.Stop();
+                    Opacity = 0.36; // Translucent ghost dock while dragging file out so any window behind is visible!
+                }
+                else
+                {
+                    Opacity = 1.0;
+                    _collapseTimer.Start();
+                }
+            };
+            _dropdownPanel.Controls.Add(_cardList);
+
+            BuildQuickLookOverlay();
+            RebuildFilterChips();
+
+            Label footerLbl = new Label();
+            footerLbl.Text = "اسحب أي بطاقة للخارج لإرسالها لأي برنامج  •  ↑↓ و Enter للتنقل  •  👁 أو F3 للمعاينة  •  يمين للخيارات";
+            footerLbl.Font = new Font("Segoe UI", 7.8f, FontStyle.Regular);
+            footerLbl.ForeColor = ColMuted;
+            footerLbl.BackColor = Color.Transparent;
+            footerLbl.RightToLeft = RightToLeft.Yes;
+            footerLbl.TextAlign = ContentAlignment.MiddleLeft;
+            footerLbl.Size = new Size(DockW - 28, 20);
+            footerLbl.Location = new Point(14, PanelH - 26);
+            _dropdownPanel.Controls.Add(footerLbl);
+
+            AttachHoverRecursive(_dropdownPanel);
+            Controls.Add(_dropdownPanel);
+        }
+
+        // -- Quick-Look Preview Drawer (Images, Text/Code, Clipboard & Files) --
+
+        private void BuildQuickLookOverlay()
+        {
+            _previewOverlay = new SmoothPanel();
+            _previewOverlay.Size = new Size(DockW - 28, PanelH - 114);
+            _previewOverlay.Location = new Point(14, 80);
+            _previewOverlay.BackColor = Color.FromArgb(18, 19, 27);
+            _previewOverlay.Visible = false;
+            _previewOverlay.Paint += delegate(object s, PaintEventArgs e)
+            {
+                Color aura = _previewItem != null
+                    ? FileIndexStore.GetCategoryMeta(_previewItem.Category).Accent
+                    : ColAccent;
+                GraphicsHelper.DrawGlassSheet(e.Graphics, _previewOverlay.Width, _previewOverlay.Height, 16f, aura, Color.FromArgb(110, aura));
+            };
+
+            PillButton backBtn = new PillButton();
+            backBtn.Text = "← رجوع (Esc)";
+            backBtn.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            backBtn.Size = new Size(96, 26);
+            backBtn.Location = new Point(12, 10);
+            backBtn.CornerRadius = 10;
+            backBtn.Click += delegate { CloseQuickLook(); };
+            _previewOverlay.Controls.Add(backBtn);
+
+            _previewTitleLbl = new Label();
+            _previewTitleLbl.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
+            _previewTitleLbl.ForeColor = ColText;
+            _previewTitleLbl.BackColor = Color.Transparent;
+            _previewTitleLbl.RightToLeft = RightToLeft.Yes;
+            _previewTitleLbl.TextAlign = ContentAlignment.MiddleLeft;
+            _previewTitleLbl.Size = new Size(_previewOverlay.Width - 128, 24);
+            _previewTitleLbl.Location = new Point(114, 11);
+            _previewOverlay.Controls.Add(_previewTitleLbl);
+
+            _previewPicBox = new PictureBox();
+            _previewPicBox.Size = new Size(_previewOverlay.Width - 28, 206);
+            _previewPicBox.Location = new Point(14, 42);
+            _previewPicBox.BackColor = Color.FromArgb(12, 13, 18);
+            _previewPicBox.SizeMode = PictureBoxSizeMode.Zoom;
+            _previewPicBox.Visible = false;
+            _previewOverlay.Controls.Add(_previewPicBox);
+
+            _previewTextBox = new TextBox();
+            _previewTextBox.Multiline = true;
+            _previewTextBox.ReadOnly = true;
+            _previewTextBox.ScrollBars = ScrollBars.Vertical;
+            _previewTextBox.BorderStyle = BorderStyle.None;
+            _previewTextBox.BackColor = Color.FromArgb(14, 15, 22);
+            _previewTextBox.ForeColor = Color.FromArgb(232, 236, 245);
+            _previewTextBox.Font = new Font("Consolas", 9.2f, FontStyle.Regular);
+            _previewTextBox.Size = new Size(_previewOverlay.Width - 28, 206);
+            _previewTextBox.Location = new Point(14, 42);
+            _previewTextBox.Visible = false;
+            _previewOverlay.Controls.Add(_previewTextBox);
+
+            _previewMetaLbl = new Label();
+            _previewMetaLbl.Font = new Font("Segoe UI", 8.2f, FontStyle.Regular);
+            _previewMetaLbl.ForeColor = ColMuted;
+            _previewMetaLbl.BackColor = Color.Transparent;
+            _previewMetaLbl.RightToLeft = RightToLeft.Yes;
+            _previewMetaLbl.TextAlign = ContentAlignment.MiddleLeft;
+            _previewMetaLbl.Size = new Size(_previewOverlay.Width - 28, 36);
+            _previewMetaLbl.Location = new Point(14, 254);
+            _previewOverlay.Controls.Add(_previewMetaLbl);
+
+            FlowLayoutPanel actionRow = new FlowLayoutPanel();
+            actionRow.FlowDirection = FlowDirection.RightToLeft;
+            actionRow.WrapContents = false;
+            actionRow.BackColor = Color.Transparent;
+            actionRow.Size = new Size(_previewOverlay.Width - 28, 34);
+            actionRow.Location = new Point(14, 296);
+
+            PillButton openBtn = new PillButton();
+            openBtn.Text = "▶ فتح / نسخ";
+            openBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            openBtn.Size = new Size(106, 28);
+            openBtn.FillColor = Color.FromArgb(24, 52, 92);
+            openBtn.BorderColor = ColAccent;
+            openBtn.Click += delegate { if (_previewItem != null) ActivateCardItem(_previewItem); };
+            actionRow.Controls.Add(openBtn);
+
+            PillButton copyFileBtn = new PillButton();
+            copyFileBtn.Text = "📎 نسخ مباشر";
+            copyFileBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            copyFileBtn.Size = new Size(104, 28);
+            copyFileBtn.Click += delegate { if (_previewItem != null) CopyItemDirectlyToClipboard(_previewItem); };
+            actionRow.Controls.Add(copyFileBtn);
+
+            PillButton folderBtn = new PillButton();
+            folderBtn.Text = "📂 فتح المجلد";
+            folderBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            folderBtn.Size = new Size(104, 28);
+            folderBtn.Click += delegate
+            {
+                if (_previewItem != null && !_previewItem.Path.StartsWith("clip://"))
+                    RevealInExplorer(_previewItem.Path);
+            };
+            actionRow.Controls.Add(folderBtn);
+
+            _previewPinBtn = new PillButton();
+            _previewPinBtn.Text = "📌 تثبيت";
+            _previewPinBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _previewPinBtn.Size = new Size(88, 28);
+            _previewPinBtn.Click += delegate
+            {
+                if (_previewItem != null && !string.IsNullOrEmpty(_previewItem.Path))
+                {
+                    bool pinned = _store.TogglePin(_previewItem.Path);
+                    _previewPinBtn.Text = pinned ? "📌 مثبّت ✓" : "📌 تثبيت";
+                    _previewPinBtn.Invalidate();
+                    RenderList();
+                }
+            };
+            actionRow.Controls.Add(_previewPinBtn);
+
+            PillButton shelfBtn = new PillButton();
+            shelfBtn.Text = "🧲 للرف";
+            shelfBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            shelfBtn.Size = new Size(82, 28);
+            shelfBtn.Click += delegate
+            {
+                if (_previewItem != null && (File.Exists(_previewItem.Path) || Directory.Exists(_previewItem.Path)))
+                {
+                    _store.AddPathsToShelf(new string[] { _previewItem.Path });
+                    UpdateCounts();
+                    ShowFlashStatus("🧲 أُضيف إلى الرف السريع ✓", ColCyan);
+                }
+            };
+            actionRow.Controls.Add(shelfBtn);
+
+            _previewOverlay.Controls.Add(actionRow);
+            _dropdownPanel.Controls.Add(_previewOverlay);
+            _previewOverlay.BringToFront();
+        }
+
+        private void OpenQuickLook(IndexedItem item)
+        {
+            if (item == null) return;
+            _previewItem = item;
+            DisposePreviewBitmap();
+
+            _previewTitleLbl.Text = item.Name ?? "";
+            bool isPinned = !string.IsNullOrEmpty(item.Path) && _store.GetPinnedSnapshot().Contains(item.Path);
+            _previewPinBtn.Text = isPinned ? "📌 مثبّت ✓" : "📌 تثبيت";
+
+            _previewPicBox.Visible = false;
+            _previewTextBox.Visible = false;
+
+            if (item.ActionKind == CardActionKind.ClipboardText ||
+                item.ActionKind == CardActionKind.ClipboardLink ||
+                item.ActionKind == CardActionKind.ClipboardColor)
+            {
+                string body = item.ExtraPayload ?? "";
+                _previewTextBox.Text = body;
+                _previewTextBox.Visible = true;
+                int lines = body.Split('\n').Length;
+                _previewMetaLbl.Text = string.Format("الحافظة الذكية  •  {0} حرف  •  {1} سطر", body.Length, lines);
+            }
+            else if (item.Category == "images" && File.Exists(item.Path))
+            {
+                try
+                {
+                    byte[] bytes = File.ReadAllBytes(item.Path);
+                    using (MemoryStream ms = new MemoryStream(bytes))
+                    using (Image srcImg = Image.FromStream(ms, false, false))
+                    {
+                        int w = srcImg.Width;
+                        int h = srcImg.Height;
+                        _previewBitmap = new Bitmap(srcImg);
+                        _previewPicBox.Image = _previewBitmap;
+                        _previewPicBox.Visible = true;
+                        DateTime dt = new FileInfo(item.Path).LastWriteTime;
+                        _previewMetaLbl.Text = string.Format("الأبعاد: {0} × {1} px  •  الحجم: {2}  •  التعديل: {3:yyyy-MM-dd HH:mm}\r\n{4}",
+                            w, h, FileIndexStore.FormatSize(item.Size), dt, item.Path);
+                    }
+                }
+                catch
+                {
+                    _previewPicBox.Image = ThumbnailProvider.GetOrExtract(item.Path, item.Category);
+                    _previewPicBox.Visible = true;
+                    _previewMetaLbl.Text = item.Path;
+                }
+            }
+            else if (!string.IsNullOrEmpty(item.Path) && File.Exists(item.Path) &&
+                     FileIndexStore.PreviewableTextExts.Contains(Path.GetExtension(item.Path) ?? ""))
+            {
+                try
+                {
+                    string snippet;
+                    using (FileStream fs = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (StreamReader sr = new StreamReader(fs, Encoding.UTF8, true))
+                    {
+                        char[] buf = new char[4096];
+                        int read = sr.Read(buf, 0, buf.Length);
+                        snippet = new string(buf, 0, read);
+                    }
+                    _previewTextBox.Text = snippet;
+                    _previewTextBox.Visible = true;
+                }
+                catch
+                {
+                    _previewTextBox.Text = "تعذّرت قراءة محتوى الملف النصي.";
+                    _previewTextBox.Visible = true;
+                }
+                _previewMetaLbl.Text = string.Format("الحجم: {0}  •  {1}", FileIndexStore.FormatSize(item.Size), item.Path);
+            }
+            else
+            {
+                _previewPicBox.Image = ThumbnailProvider.GetOrExtract(item.Path, item.Category);
+                _previewPicBox.Visible = true;
+                string modified = File.Exists(item.Path)
+                    ? new FileInfo(item.Path).LastWriteTime.ToString("yyyy-MM-dd HH:mm")
+                    : "تطبيق نظام";
+                _previewMetaLbl.Text = string.Format("الحجم: {0}  •  آخر استخدام/تعديل: {1}  •  مرات الفتح: {2}\r\n{3}",
+                    FileIndexStore.FormatSize(item.Size), modified, item.Usage, item.Path);
+            }
+
+            _previewOverlay.Visible = true;
+            _previewOverlay.BringToFront();
+            _previewOverlay.Invalidate();
+        }
+
+        private void CloseQuickLook()
+        {
+            if (_previewOverlay == null || !_previewOverlay.Visible) return;
+            _previewOverlay.Visible = false;
+            _previewPicBox.Image = null;
+            DisposePreviewBitmap();
+            _previewItem = null;
+        }
+
+        private void DisposePreviewBitmap()
+        {
+            if (_previewBitmap != null)
+            {
+                try { _previewBitmap.Dispose(); } catch { }
+                _previewBitmap = null;
+            }
+        }
+
+        // -- Customization Studio v5.0 (10 Shapes + Colors + Sizes + Feature Toggles) --
+
+        private void BuildCustomizePanel()
+        {
+            _customizePanel = new SmoothPanel();
+            _customizePanel.Size = new Size(DockW, CustomizeH);
+            _customizePanel.BackColor = ColTransparent;
+            _customizePanel.Visible = false;
+            _customizePanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                GraphicsHelper.DrawGlassSheet(e.Graphics, _customizePanel.Width, _customizePanel.Height, 22f, Color.FromArgb(_eyeSettings.ColorArgb), Color.FromArgb(145, Color.FromArgb(_eyeSettings.ColorArgb)));
+            };
+
+            PillButton doneBtn = new PillButton();
+            doneBtn.Text = "تم ✓";
+            doneBtn.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            doneBtn.Size = new Size(58, 24);
+            doneBtn.Location = new Point(14, 10);
+            doneBtn.CornerRadius = 10;
+            doneBtn.FillColor = Color.FromArgb(28, 56, 38);
+            doneBtn.BorderColor = ColSuccess;
+            doneBtn.TextColor = Color.White;
+            doneBtn.Click += delegate { CloseCustomizePanel(); };
+            _customizePanel.Controls.Add(doneBtn);
+
+            Label head = new Label();
+            head.Text = "🎨 استوديو العين الحية والإعدادات الحصرية (v5.0)";
+            head.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
+            head.ForeColor = ColText;
+            head.BackColor = Color.Transparent;
+            head.RightToLeft = RightToLeft.Yes;
+            head.TextAlign = ContentAlignment.MiddleLeft;
+            head.Size = new Size(340, 22);
+            head.Location = new Point(DockW - 356, 10);
+            _customizePanel.Controls.Add(head);
+
+            // Row 1: All 10 Realistic & Fantasy Eye Species
+            FlowLayoutPanel shapesRow = new FlowLayoutPanel();
+            shapesRow.FlowDirection = FlowDirection.RightToLeft;
+            shapesRow.WrapContents = false;
+            shapesRow.BackColor = Color.Transparent;
+            shapesRow.Size = new Size(DockW - 24, 34);
+            shapesRow.Location = new Point(12, 40);
+
+            for (int i = 0; i < EyeRenderer.Shapes.Length; i++)
+            {
+                string shapeKey = EyeRenderer.Shapes[i].Key;
+                string shapeLabel = EyeRenderer.Shapes[i].Value;
+
+                PillButton btn = new PillButton();
+                btn.Text = shapeLabel;
+                btn.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
+                btn.Size = new Size(61, 27);
+                btn.Margin = new Padding(4, 2, 0, 0);
+                btn.CornerRadius = 10;
+                btn.Tag = shapeKey;
+                btn.Click += delegate
+                {
+                    _eyeSettings.Shape = shapeKey;
+                    _store.SaveSettings(_eyeSettings);
+                    RefreshCustomizeSelection(shapesRow);
+                    TriggerBlink();
+                    _eyePanel.Invalidate();
+                };
+                shapesRow.Controls.Add(btn);
+            }
+            RefreshCustomizeSelection(shapesRow);
+            _customizePanel.Controls.Add(shapesRow);
+
+            // Row 2: 8 Vibrant Color Swatches + Custom Color + 3 Eye Scale Pills
+            FlowLayoutPanel colorsRow = new FlowLayoutPanel();
+            colorsRow.FlowDirection = FlowDirection.RightToLeft;
+            colorsRow.WrapContents = false;
+            colorsRow.BackColor = Color.Transparent;
+            colorsRow.Size = new Size(DockW - 28, 38);
+            colorsRow.Location = new Point(14, 80);
+
+            for (int i = 0; i < EyeRenderer.PresetColors.Length; i++)
+            {
+                Color presetCol = EyeRenderer.PresetColors[i].Value;
+                SmoothPanel swatch = new SmoothPanel();
+                swatch.Size = new Size(28, 28);
+                swatch.Margin = new Padding(5, 5, 0, 0);
+                swatch.BackColor = Color.Transparent;
+                swatch.Cursor = Cursors.Hand;
+                swatch.Paint += delegate(object s, PaintEventArgs e)
+                {
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    bool sel = _eyeSettings.ColorArgb == presetCol.ToArgb();
+                    using (SolidBrush br = new SolidBrush(presetCol))
+                    {
+                        e.Graphics.FillEllipse(br, 3, 3, 22, 22);
+                    }
+                    if (sel)
+                    {
+                        using (Pen p = new Pen(Color.White, 2.1f))
+                        {
+                            e.Graphics.DrawEllipse(p, 2, 2, 24, 24);
+                        }
+                    }
+                };
+                swatch.Click += delegate
+                {
+                    _eyeSettings.ColorArgb = presetCol.ToArgb();
+                    _store.SaveSettings(_eyeSettings);
+                    colorsRow.Invalidate(true);
+                    _customizePanel.Invalidate();
+                    _barPanel.Invalidate();
+                    _eyePanel.Invalidate();
+                };
+                colorsRow.Controls.Add(swatch);
+            }
+
+            PillButton customBtn = new PillButton();
+            customBtn.Text = "لون مخصص...";
+            customBtn.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
+            customBtn.Size = new Size(86, 27);
+            customBtn.Margin = new Padding(7, 5, 0, 0);
+            customBtn.CornerRadius = 10;
+            customBtn.Click += delegate
+            {
+                _collapseTimer.Stop();
+                using (ColorDialog dlg = new ColorDialog())
+                {
+                    dlg.FullOpen = true;
+                    dlg.Color = Color.FromArgb(_eyeSettings.ColorArgb);
+                    if (dlg.ShowDialog() == DialogResult.OK)
+                    {
+                        _eyeSettings.ColorArgb = dlg.Color.ToArgb();
+                        _store.SaveSettings(_eyeSettings);
+                        colorsRow.Invalidate(true);
+                        _customizePanel.Invalidate();
+                        _barPanel.Invalidate();
+                        _eyePanel.Invalidate();
+                    }
+                }
+            };
+            colorsRow.Controls.Add(customBtn);
+
+            // Eye Size Presets right on Row 2
+            KeyValuePair<string, float>[] sizes = new KeyValuePair<string, float>[]
+            {
+                new KeyValuePair<string, float>("حجم: صغير", 0.85f),
+                new KeyValuePair<string, float>("متوسط", 1.0f),
+                new KeyValuePair<string, float>("كبير", 1.24f)
+            };
+            List<PillButton> sizeBtns = new List<PillButton>();
+            Action refreshSizes = delegate
+            {
+                for (int si = 0; si < sizeBtns.Count; si++)
+                {
+                    float sv = (float)sizeBtns[si].Tag;
+                    bool act = Math.Abs(_eyeSettings.EyeScale - sv) < 0.08f;
+                    sizeBtns[si].FillColor = act ? Color.FromArgb(30, 58, 92) : ColPill;
+                    sizeBtns[si].BorderColor = act ? ColAccent : ColBorder;
+                    sizeBtns[si].TextColor = act ? Color.White : ColMuted;
+                    sizeBtns[si].Invalidate();
+                }
+            };
+            for (int si = 0; si < sizes.Length; si++)
+            {
+                float targetScale = sizes[si].Value;
+                PillButton sb = new PillButton();
+                sb.Text = sizes[si].Key;
+                sb.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
+                sb.Size = new Size(si == 0 ? 74 : 56, 27);
+                sb.Margin = new Padding(5, 5, 0, 0);
+                sb.CornerRadius = 10;
+                sb.Tag = targetScale;
+                sb.Click += delegate
+                {
+                    _eyeSettings.EyeScale = targetScale;
+                    _store.SaveSettings(_eyeSettings);
+                    _eyePanel.Size = new Size(CurrentEyeW, CurrentEyeH);
+                    refreshSizes();
+                    UpdateLayoutBounds();
+                    _eyePanel.Invalidate();
+                };
+                sizeBtns.Add(sb);
+                colorsRow.Controls.Add(sb);
+            }
+            refreshSizes();
+            _customizePanel.Controls.Add(colorsRow);
+
+            // Row 3: Exclusive Power Toggles (Ghost Stealth, 20-20-20 Eye Care, Clipboard Vault, Run at Windows Startup)
+            FlowLayoutPanel togglesRow = new FlowLayoutPanel();
+            togglesRow.FlowDirection = FlowDirection.RightToLeft;
+            togglesRow.WrapContents = false;
+            togglesRow.BackColor = Color.Transparent;
+            togglesRow.Size = new Size(DockW - 28, 34);
+            togglesRow.Location = new Point(14, 124);
+
+            PillButton stealthBtn = CreateTogglePill(
+                "👻 شفافية الهدوء",
+                _eyeSettings.StealthIdle,
+                ColCyan);
+            stealthBtn.Click += delegate
+            {
+                _eyeSettings.StealthIdle = !_eyeSettings.StealthIdle;
+                _store.SaveSettings(_eyeSettings);
+                StyleTogglePill(stealthBtn, _eyeSettings.StealthIdle, ColCyan);
+                if (!_eyeSettings.StealthIdle) Opacity = 1.0;
+            };
+            togglesRow.Controls.Add(stealthBtn);
+
+            PillButton eyeCareBtn = CreateTogglePill(
+                "👁 حارس راحة العين (20د)",
+                _eyeSettings.EyeCareEnabled,
+                ColSuccess);
+            eyeCareBtn.Click += delegate
+            {
+                _eyeSettings.EyeCareEnabled = !_eyeSettings.EyeCareEnabled;
+                _eyeCareElapsedSeconds = 0;
+                _store.SaveSettings(_eyeSettings);
+                StyleTogglePill(eyeCareBtn, _eyeSettings.EyeCareEnabled, ColSuccess);
+            };
+            togglesRow.Controls.Add(eyeCareBtn);
+
+            PillButton clipToggleBtn = CreateTogglePill(
+                "📋 الحافظة الذكية",
+                _eyeSettings.ClipboardEnabled,
+                Color.FromArgb(244, 63, 94));
+            clipToggleBtn.Click += delegate
+            {
+                _eyeSettings.ClipboardEnabled = !_eyeSettings.ClipboardEnabled;
+                _store.SaveSettings(_eyeSettings);
+                StyleTogglePill(clipToggleBtn, _eyeSettings.ClipboardEnabled, Color.FromArgb(244, 63, 94));
+            };
+            togglesRow.Controls.Add(clipToggleBtn);
+
+            PillButton startupBtn = CreateTogglePill(
+                "🚀 تشغيل مع ويندوز",
+                StartupManager.IsStartupEnabled(),
+                Color.FromArgb(245, 158, 11));
+            startupBtn.Click += delegate
+            {
+                bool next = !StartupManager.IsStartupEnabled();
+                if (StartupManager.SetStartupEnabled(next))
+                {
+                    StyleTogglePill(startupBtn, next, Color.FromArgb(245, 158, 11));
+                }
+            };
+            togglesRow.Controls.Add(startupBtn);
+
+            _customizePanel.Controls.Add(togglesRow);
+
+            Label tip = new Label();
+            tip.Text = "اضغط مطولاً على العين لسحبها لأي مكان  •  اسحب أي ملف فوق العين لحفظه في الرف السريع";
+            tip.Font = new Font("Segoe UI", 8f, FontStyle.Regular);
+            tip.ForeColor = ColMuted;
+            tip.BackColor = Color.Transparent;
+            tip.RightToLeft = RightToLeft.Yes;
+            tip.TextAlign = ContentAlignment.MiddleLeft;
+            tip.Size = new Size(DockW - 28, 20);
+            tip.Location = new Point(14, CustomizeH - 26);
+            _customizePanel.Controls.Add(tip);
+
+            AttachHoverRecursive(_customizePanel);
+            Controls.Add(_customizePanel);
+        }
+
+        private PillButton CreateTogglePill(string label, bool enabled, Color accent)
+        {
+            PillButton btn = new PillButton();
+            btn.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
+            int w = TextRenderer.MeasureText(label + " ✓", btn.Font).Width + 20;
+            btn.Size = new Size(w, 27);
+            btn.Margin = new Padding(6, 3, 0, 0);
+            btn.CornerRadius = 11;
+            btn.Tag = label;
+            StyleTogglePill(btn, enabled, accent);
+            return btn;
+        }
+
+        private void StyleTogglePill(PillButton btn, bool enabled, Color accent)
+        {
+            string baseText = (btn.Tag as string) ?? btn.Text;
+            btn.Text = enabled ? (baseText + " ✓") : baseText;
+            btn.FillColor = enabled ? Color.FromArgb(44, accent.R, accent.G, accent.B) : ColPill;
+            btn.HoverFillColor = enabled ? Color.FromArgb(64, accent.R, accent.G, accent.B) : Color.FromArgb(48, 48, 60);
+            btn.BorderColor = enabled ? accent : ColBorder;
+            btn.TextColor = enabled ? Color.White : ColMuted;
+            btn.Invalidate();
+        }
+
+        private void RefreshCustomizeSelection(FlowLayoutPanel shapesRow)
+        {
+            for (int i = 0; i < shapesRow.Controls.Count; i++)
+            {
+                PillButton btn = shapesRow.Controls[i] as PillButton;
+                if (btn == null) continue;
+                bool active = (btn.Tag as string) == _eyeSettings.Shape;
+                btn.FillColor = active ? Color.FromArgb(24, 48, 82) : ColPill;
+                btn.BorderColor = active ? ColAccent : ColBorder;
+                btn.TextColor = active ? Color.White : ColMuted;
+                btn.Invalidate();
+            }
+        }
+
+        private void RebuildFilterChips()
+        {
+            _filterBar.SuspendLayout();
+            _filterBar.Controls.Clear();
+
+            if (_activeCategory == "shelf" && !_searchAllCategories)
+            {
+                PillButton addFilesBtn = CreateChip("➕ إضافة ملفات للرف...", true, ColCyan);
+                addFilesBtn.Click += delegate
+                {
+                    _collapseTimer.Stop();
+                    using (OpenFileDialog ofd = new OpenFileDialog())
+                    {
+                        ofd.Multiselect = true;
+                        ofd.Title = "اختر ملفات لإضافتها إلى الرف السريع في EyeDock";
+                        if (ofd.ShowDialog() == DialogResult.OK)
+                        {
+                            int n = _store.AddPathsToShelf(ofd.FileNames);
+                            if (n > 0)
+                            {
+                                UpdateCounts();
+                                RenderList();
+                                ShowFlashStatus(string.Format("🧲 أُضيف {0} ملف إلى الرف ✓", n), ColCyan);
+                            }
+                        }
+                    }
+                };
+                _filterBar.Controls.Add(addFilesBtn);
+
+                PillButton clearShelfBtn = CreateChip("🗑 تفريغ الرف", false, ColDanger);
+                clearShelfBtn.Click += delegate
+                {
+                    _store.ClearShelf();
+                    UpdateCounts();
+                    RenderList();
+                    ShowFlashStatus("تم تفريغ الرف السريع", ColMuted);
+                };
+                _filterBar.Controls.Add(clearShelfBtn);
+            }
+            else if (_activeCategory == "clipboard" && !_searchAllCategories)
+            {
+                Color rose = Color.FromArgb(244, 63, 94);
+                string capText = _eyeSettings.ClipboardEnabled ? "● الالتقاط مفعّل" : "⏸ الالتقاط متوقف";
+                PillButton toggleCap = CreateChip(capText, _eyeSettings.ClipboardEnabled, _eyeSettings.ClipboardEnabled ? ColSuccess : ColDanger);
+                toggleCap.Click += delegate
+                {
+                    _eyeSettings.ClipboardEnabled = !_eyeSettings.ClipboardEnabled;
+                    _store.SaveSettings(_eyeSettings);
+                    RebuildFilterChips();
+                };
+                _filterBar.Controls.Add(toggleCap);
+
+                PillButton clearClip = CreateChip("🗑 مسح غير المثبّت", false, rose);
+                clearClip.Click += delegate
+                {
+                    _store.ClearUnpinnedClipboard();
+                    UpdateCounts();
+                    RenderList();
+                    ShowFlashStatus("تم مسح الحافظة (مع بقاء المثبّت 📌)", ColSuccess);
+                };
+                _filterBar.Controls.Add(clearClip);
+            }
+            else
+            {
+                AddSortChip("الأكثر استخداماً", SortMode.MostUsed);
+                AddSortChip("الأحدث", SortMode.Newest);
+                AddSortChip("الأكبر", SortMode.Largest);
+                AddSortChip("أ - ي", SortMode.Name);
+
+                List<string> drives = _store.GetIndexedDrives();
+                if (drives.Count > 1)
+                {
+                    AddDriveChip("كل الأقراص", "ALL");
+                    for (int i = 0; i < Math.Min(drives.Count, 4); i++)
+                    {
+                        AddDriveChip(drives[i], drives[i]);
+                    }
+                }
+            }
+
+            _filterBar.ResumeLayout();
+            RebuildExtChips();
+        }
+
+        private void RebuildExtChips()
+        {
+            if (_extFilterBar == null || _cardList == null) return;
+            bool showExt = (_activeCategory == "docs") && !_searchAllCategories;
+            _extFilterBar.Visible = showExt;
+            _cardList.Location = new Point(14, showExt ? 138 : 114);
+            _cardList.Size = new Size(DockW - 28, showExt ? (4 * VirtualCardList.ItemStride + 2) : (4 * VirtualCardList.ItemStride + 26));
+
+            if (!showExt) return;
+
+            _extFilterBar.SuspendLayout();
+            _extFilterBar.Controls.Clear();
+
+            Color docAmber = Color.FromArgb(255, 159, 10);
+            PillButton allBtn = CreateChip("كل الصيغ", _activeExtFilter == "ALL", docAmber);
+            allBtn.Click += delegate
+            {
+                _activeExtFilter = "ALL";
+                RebuildExtChips();
+                RenderList();
+            };
+            _extFilterBar.Controls.Add(allBtn);
+
+            List<string> exts = _store.GetDocExtensions();
+            for (int i = 0; i < exts.Count; i++)
+            {
+                string extVal = exts[i];
+                string label = extVal.TrimStart('.').ToUpperInvariant();
+                bool active = string.Equals(_activeExtFilter, extVal, StringComparison.OrdinalIgnoreCase);
+                PillButton btn = CreateChip(label, active, docAmber);
+                btn.Click += delegate
+                {
+                    _activeExtFilter = extVal;
+                    RebuildExtChips();
+                    RenderList();
+                };
+                _extFilterBar.Controls.Add(btn);
+            }
+            _extFilterBar.ResumeLayout();
+        }
+
+        private void AddSortChip(string label, SortMode mode)
+        {
+            bool active = _activeSortMode == mode;
+            PillButton chip = CreateChip(label, active, ColAccent);
+            chip.Click += delegate
+            {
+                _activeSortMode = mode;
+                RebuildFilterChips();
+                RenderList();
+            };
+            _filterBar.Controls.Add(chip);
+        }
+
+        private void AddDriveChip(string label, string driveCode)
+        {
+            bool active = string.Equals(_activeDriveFilter, driveCode, StringComparison.OrdinalIgnoreCase);
+            PillButton chip = CreateChip(label, active, ColSuccess);
+            chip.Click += delegate
+            {
+                _activeDriveFilter = driveCode;
+                RebuildFilterChips();
+                RenderList();
+            };
+            _filterBar.Controls.Add(chip);
+        }
+
+        private PillButton CreateChip(string text, bool active, Color accent)
+        {
+            PillButton btn = new PillButton();
+            btn.Text = text;
+            btn.Font = new Font("Segoe UI", 8f, active ? FontStyle.Bold : FontStyle.Regular);
+            int w = TextRenderer.MeasureText(text, btn.Font).Width + 18;
+            btn.Size = new Size(w, 23);
+            btn.Margin = new Padding(4, 2, 0, 0);
+            btn.CornerRadius = 11;
+            btn.FillColor = active ? Color.FromArgb(42, accent.R, accent.G, accent.B) : ColPill;
+            btn.HoverFillColor = active ? Color.FromArgb(62, accent.R, accent.G, accent.B) : Color.FromArgb(48, 48, 60);
+            btn.BorderColor = active ? accent : ColBorder;
+            btn.TextColor = active ? Color.White : ColMuted;
+            btn.MouseEnter += delegate { _collapseTimer.Stop(); };
+            btn.MouseLeave += delegate { _collapseTimer.Start(); };
+            return btn;
+        }
+
+        private void AttachHoverRecursive(Control ctrl)
+        {
+            ctrl.MouseEnter += delegate { _collapseTimer.Stop(); };
+            ctrl.MouseLeave += delegate { _collapseTimer.Start(); };
+            for (int i = 0; i < ctrl.Controls.Count; i++)
+            {
+                AttachHoverRecursive(ctrl.Controls[i]);
+            }
+        }
+
+        // -- Adaptive 60fps / 0% Idle CPU Living Eye Loop --
+
+        private void TriggerBlink()
+        {
+            if (_blinkDir == 0) _blinkDir = 1;
+            if (_tickTimer != null && _tickTimer.Interval != 16) _tickTimer.Interval = 16;
+        }
+
+        private void OnFrameTick(object sender, EventArgs e)
+        {
+            if (_autoPaused || !Visible) return;
+
+            int ew = CurrentEyeW;
+            int eh = CurrentEyeH;
+
+            bool leftHeld = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
+            if (_eyeMouseDown || _isDraggingEye)
+            {
+                if (_tickTimer.Interval != 16) _tickTimer.Interval = 16;
+                if (!leftHeld)
+                {
+                    bool wasDragging = _isDraggingEye;
+                    _eyeMouseDown = false;
+                    _isDraggingEye = false;
+                    _eyeHoldProgress = 0f;
+                    _eyePanel.Cursor = Cursors.Hand;
+                    if (wasDragging)
+                    {
+                        // Magnetic top-center snap if dropped within 32px of primary top center
+                        Rectangle pri = Screen.PrimaryScreen.Bounds;
+                        int topCenterX = pri.Left + (pri.Width - ew) / 2;
+                        if (Math.Abs(_eyeSettings.CustomX - topCenterX) <= 32 && Math.Abs(_eyeSettings.CustomY - (pri.Top + 3)) <= 24)
+                        {
+                            _eyeSettings.HasCustomPos = false;
+                            _eyeSettings.CustomX = -1;
+                            _eyeSettings.CustomY = -1;
+                            UpdateLayoutBounds();
+                        }
+                        _store.SaveSettings(_eyeSettings);
+                        TriggerBlink();
+                    }
+                    _eyePanel.Invalidate();
+                }
+                else if (!_isDraggingEye)
+                {
+                    double elapsedMs = (DateTime.UtcNow.Ticks - _eyePressStartTicks) / 10000.0;
+                    _eyeHoldProgress = (float)Math.Min(1.0, elapsedMs / 350.0);
+                    if (elapsedMs >= 350.0)
+                    {
+                        _isDraggingEye = true;
+                        _eyeHoldProgress = 1f;
+                        _eyePanel.Cursor = Cursors.SizeAll;
+                        _expanded = false;
+                        _customizeOpen = false;
+                        _activeCategory = null;
+                        CloseQuickLook();
+                        _dropdownPanel.Visible = false;
+                        _customizePanel.Visible = false;
+                        _barPanel.Visible = false;
+                        Point cur0 = Cursor.Position;
+                        Rectangle wa0 = Screen.FromPoint(cur0).Bounds;
+                        int sx = Math.Max(wa0.Left + 4, Math.Min(wa0.Right - ew - 4, cur0.X - _dragGrabOffset.X));
+                        int sy = Math.Max(wa0.Top + 2, Math.Min(wa0.Bottom - eh - 4, cur0.Y - _dragGrabOffset.Y));
+                        _eyePanel.Location = new Point(0, 0);
+                        SetBounds(sx, sy, ew, eh);
+                        TriggerBlink();
+                    }
+                    _eyePanel.Invalidate();
+                }
+                else
+                {
+                    Point cur = Cursor.Position;
+                    Rectangle wa = Screen.FromPoint(cur).Bounds;
+                    int nx = Math.Max(wa.Left + 4, Math.Min(wa.Right - ew - 4, cur.X - _dragGrabOffset.X));
+                    int ny = Math.Max(wa.Top + 2, Math.Min(wa.Bottom - eh - 4, cur.Y - _dragGrabOffset.Y));
+                    _eyeSettings.HasCustomPos = true;
+                    _eyeSettings.CustomX = nx;
+                    _eyeSettings.CustomY = ny;
+                    _eyePanel.Location = new Point(0, 0);
+                    SetBounds(nx, ny, ew, eh);
+                    _eyePanel.Invalidate();
+                    return;
+                }
+            }
+
+            bool mouseDown = leftHeld || ((NativeMethods.GetAsyncKeyState(NativeMethods.VK_RBUTTON) & 0x8000) != 0);
+            if (mouseDown && !_prevMouseDown) TriggerBlink();
+            _prevMouseDown = mouseDown;
+
+            _idleBlinkCounter--;
+            if (_idleBlinkCounter <= 0)
+            {
+                TriggerBlink();
+                _idleBlinkCounter = _tickTimer.Interval > 40 ? _rng.Next(60, 120) : _rng.Next(260, 520);
+            }
+
+            bool eyeNeedsRedraw = false;
+            if (_blinkDir == 1)
+            {
+                _blinkAmount += 0.24f;
+                if (_blinkAmount >= 1f) { _blinkAmount = 1f; _blinkDir = -1; }
+                eyeNeedsRedraw = true;
+            }
+            else if (_blinkDir == -1)
+            {
+                _blinkAmount -= 0.18f;
+                if (_blinkAmount <= 0f) { _blinkAmount = 0f; _blinkDir = 0; }
+                eyeNeedsRedraw = true;
+            }
+
+            Point cursor = Cursor.Position;
+            if (cursor != _prevCursorPos)
+            {
+                _prevCursorPos = cursor;
+                _stationaryFrames = 0;
+                if (_tickTimer.Interval != 16) _tickTimer.Interval = 16;
+            }
+            else
+            {
+                _stationaryFrames++;
+            }
+
+            Point eyeCenter = _eyePanel.PointToScreen(new Point(_eyePanel.Width / 2, _eyePanel.Height / 2));
+            float dx = cursor.X - eyeCenter.X;
+            float dy = cursor.Y - eyeCenter.Y;
+            float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+            float normDist = Math.Min(1f, dist / 260f);
+            float targetLX = dist > 1f ? (dx / dist) * normDist : 0f;
+            float targetLY = dist > 1f ? (dy / dist) * normDist : 0f;
+
+            if (Math.Abs(targetLX - _lookX) > 0.008f || Math.Abs(targetLY - _lookY) > 0.008f)
+            {
+                _lookX += (targetLX - _lookX) * 0.25f;
+                _lookY += (targetLY - _lookY) * 0.25f;
+                eyeNeedsRedraw = true;
+            }
+
+            float prevPhase = _eyeGlowPhase;
+            _eyeGlowPhase += (_tickTimer.Interval > 40) ? 0.14f : 0.055f;
+            if (_eyeGlowPhase > 6.28318f) _eyeGlowPhase -= 6.28318f;
+            if (EyeRenderer.HasAmbientAnimation(_eyeSettings.Shape) && Math.Abs(_eyeGlowPhase - prevPhase) > 0.01f)
+            {
+                eyeNeedsRedraw = true;
+            }
+
+            // Ghost Stealth Fade when collapsed & idle
+            if (!_isDraggingOutCard)
+            {
+                double desiredOpacity = 1.0;
+                if (_eyeSettings.StealthIdle && !_expanded && !_isDropHovering && !_eyeCareBreakActive && dist > 155f)
+                {
+                    desiredOpacity = 0.45;
+                }
+                if (Math.Abs(Opacity - desiredOpacity) > 0.02)
+                {
+                    Opacity += (desiredOpacity - Opacity) * 0.22;
+                }
+                else if (Opacity != desiredOpacity)
+                {
+                    Opacity = desiredOpacity;
+                }
+            }
+
+            if (eyeNeedsRedraw) _eyePanel.Invalidate();
+            if (_dropdownPanel.Visible) _cardList.StepAnimation();
+
+            // Adaptive Power-Saving Frame Pacing: drop to 75ms when collapsed & completely still
+            bool canSleep = !_expanded &&
+                            _blinkDir == 0 &&
+                            !_eyeMouseDown &&
+                            !_isDraggingEye &&
+                            !_isDropHovering &&
+                            _stationaryFrames > 25 &&
+                            (!_dropdownPanel.Visible || !_cardList.IsAnimating());
+            int targetInterval = canSleep ? 75 : 16;
+            if (_tickTimer.Interval != targetInterval) _tickTimer.Interval = targetInterval;
+        }
+
+        // -- Multi-Monitor Safe Vertical Stack Layout --
+
+        private void UpdateLayoutBounds()
+        {
+            int ew = CurrentEyeW;
+            int eh = CurrentEyeH;
+            _eyePanel.Size = new Size(ew, eh);
+
+            bool useCustom = _eyeSettings.HasCustomPos && !(_eyeSettings.CustomX == -1 && _eyeSettings.CustomY == -1);
+            Rectangle screen = useCustom
+                ? Screen.FromPoint(new Point(_eyeSettings.CustomX, _eyeSettings.CustomY)).Bounds
+                : Screen.PrimaryScreen.Bounds;
+
+            int eyeAbsX = useCustom
+                ? Math.Max(screen.Left + 4, Math.Min(screen.Right - ew - 4, _eyeSettings.CustomX))
+                : screen.Left + Math.Max(0, (screen.Width - ew) / 2);
+            int eyeAbsY = useCustom
+                ? Math.Max(screen.Top + 2, Math.Min(screen.Bottom - eh - 4, _eyeSettings.CustomY))
+                : screen.Top + 3;
+
+            int width = _expanded ? DockW : (_eyeCareBreakActive ? EyeCareBannerW : ew);
+            int formX = (_expanded || _eyeCareBreakActive)
+                ? Math.Max(screen.Left + 4, Math.Min(screen.Right - width - 4, eyeAbsX + (ew - width) / 2))
+                : eyeAbsX;
+
+            int eyeRelX = Math.Max(0, Math.Min(width - ew, eyeAbsX - formX));
+            int yCursor = eh;
+
+            SuspendLayout();
+            _eyePanel.Location = new Point(eyeRelX, 0);
+
+            if (_eyeCareBreakActive)
+            {
+                yCursor += 5;
+                _eyeCareBanner.Location = new Point((width - EyeCareBannerW) / 2, yCursor);
+                _eyeCareBanner.Visible = true;
+                yCursor += EyeCareBannerH;
+            }
+            else
+            {
+                _eyeCareBanner.Visible = false;
+            }
+
+            if (_expanded)
+            {
+                if (_customizeOpen)
+                {
+                    yCursor += 6;
+                    _customizePanel.Location = new Point(0, yCursor);
+                    _customizePanel.Visible = true;
+                    yCursor += CustomizeH;
+                }
+                else
+                {
+                    _customizePanel.Visible = false;
+                }
+
+                yCursor += 6;
+                _barPanel.Location = new Point(0, yCursor);
+                _barPanel.Visible = true;
+                yCursor += BarH;
+
+                if (!_customizeOpen && !string.IsNullOrEmpty(_activeCategory))
+                {
+                    yCursor += 6;
+                    _dropdownPanel.Location = new Point(0, yCursor);
+                    _dropdownPanel.Visible = true;
+                    yCursor += PanelH;
+                }
+                else
+                {
+                    _dropdownPanel.Visible = false;
+                }
+
+                yCursor += 2;
+            }
+            else
+            {
+                _customizePanel.Visible = false;
+                _barPanel.Visible = false;
+                _dropdownPanel.Visible = false;
+            }
+
+            int formY = eyeAbsY;
+            if ((_expanded || _eyeCareBreakActive) && formY + yCursor > screen.Bottom - 4)
+            {
+                formY = Math.Max(screen.Top + 4, screen.Bottom - yCursor - 4);
+            }
+
+            SetBounds(formX, formY, width, yCursor);
+            ResumeLayout(true);
+        }
+
+        private void ExpandBar()
+        {
+            if (_autoPaused) return;
+            _collapseTimer.Stop();
+            Opacity = 1.0;
+            if (_tickTimer.Interval != 16) _tickTimer.Interval = 16;
+            if (!_expanded)
+            {
+                _expanded = true;
+                UpdateLayoutBounds();
+            }
+        }
+
+        private void OpenCustomizePanel()
+        {
+            if (_autoPaused) return;
+            _collapseTimer.Stop();
+            Opacity = 1.0;
+            _expanded = true;
+            _customizeOpen = true;
+            _activeCategory = null;
+            CloseQuickLook();
+            InvalidateCategoryPills(); _barPanel.Invalidate(); _dropdownPanel.Invalidate();
+            UpdateLayoutBounds();
+        }
+
+        private void CloseCustomizePanel()
+        {
+            _customizeOpen = false;
+            UpdateLayoutBounds();
+        }
+
+        private void ToggleCustomizePanel()
+        {
+            if (_customizeOpen) CloseCustomizePanel();
+            else OpenCustomizePanel();
+        }
+
+        private void Collapse()
+        {
+            _collapseTimer.Stop();
+            if (!_expanded) return;
+            CloseQuickLook();
+            _expanded = false;
+            _customizeOpen = false;
+            _activeCategory = null;
+            _eyeHovered = false;
+            _searchBox.Text = "";
+            InvalidateCategoryPills(); _barPanel.Invalidate(); _dropdownPanel.Invalidate();
+            _eyePanel.Invalidate();
+            UpdateLayoutBounds();
+        }
+
+        private void OnCollapseTimerTick(object sender, EventArgs e)
+        {
+            _collapseTimer.Stop();
+            if (_isDraggingOutCard || _isDropHovering) return;
+            if (_itemMenu.Visible || _eyeMenu.Visible) return;
+            if (Bounds.Contains(Cursor.Position)) return;
+            if (_searchBox.Focused && _searchBox.Text.Trim().Length > 0) return;
+            if (_previewOverlay != null && _previewOverlay.Visible) return;
+            Collapse();
+        }
+
+        private void OnGuardTimerTick(object sender, EventArgs e)
+        {
+            bool shouldPause = _monitor.Evaluate();
+            int cpu = (int)Math.Round(_monitor.LastCpuPercent);
+            int ram = _monitor.LastRamPercent;
+
+            if (shouldPause && !_autoPaused)
+            {
+                _autoPaused = true;
+                _store.SetPaused(true);
+                Collapse();
+                Hide();
+                _guardTimer.Interval = 3000;
+            }
+            else if (!shouldPause && _autoPaused)
+            {
+                _autoPaused = false;
+                _store.SetPaused(false);
+                _guardTimer.Interval = 2500;
+                Show();
+                TopMost = true;
+                UpdateLayoutBounds();
+                if (!_store.IsScanning)
+                {
+                    _statusLabel.Text = string.Format("جاهز • CPU {0}% • RAM {1}%", cpu, ram);
+                    _statusLabel.ForeColor = ColMuted;
+                }
+            }
+            else if (!_autoPaused && !_store.IsScanning)
+            {
+                _statusLabel.Text = string.Format("جاهز • CPU {0}% • RAM {1}%", cpu, ram);
+                _statusLabel.ForeColor = ColMuted;
+            }
+        }
+
+        private void ShowFlashStatus(string message, Color color)
+        {
+            if (_statusLabel == null) return;
+            _statusLabel.Text = message;
+            _statusLabel.ForeColor = color;
+        }
+
+        private void InvalidateCategoryPills()
+        {
+            foreach (KeyValuePair<string, SmoothPanel> kv in _catBoxes)
+            {
+                kv.Value.Invalidate();
+            }
+        }
+
+        private void ShowCategory(string key)
+        {
+            if (_autoPaused) return;
+            _collapseTimer.Stop();
+            Opacity = 1.0;
+            if (!_expanded) _expanded = true;
+
+            bool changed = (_activeCategory != key) || _customizeOpen || !_dropdownPanel.Visible;
+            if (!changed) return;
+
+            CloseQuickLook();
+            _customizeOpen = false;
+            _activeCategory = key;
+            _searchBox.Text = "";
+            InvalidateCategoryPills(); _barPanel.Invalidate(); _dropdownPanel.Invalidate();
+
+            CategoryMeta meta = FileIndexStore.GetCategoryMeta(key);
+            _panelTitleLabel.Text = string.Format("{0} {1}", meta.Icon, meta.Label);
+            _panelTitleLabel.ForeColor = meta.Accent;
+
+            _activeExtFilter = "ALL";
+            RebuildFilterChips();
+            UpdateLayoutBounds();
+            RenderList();
+        }
+
+        private void RenderList()
+        {
+            if (string.IsNullOrEmpty(_activeCategory)) return;
+
+            List<IndexedItem> items = _store.QueryItems(
+                _activeCategory, _searchAllCategories, _searchBox.Text, _activeDriveFilter, _activeExtFilter, _activeSortMode);
+
+            int total = items.Count;
+            int shown = Math.Min(4, total);
+            if (_activeCategory == "shelf" && !_searchAllCategories && _searchBox.Text.Length == 0)
+            {
+                _panelHintLabel.Text = total > 0
+                    ? string.Format("الرف السريع ({0}) • اسحب أي ملف للخارج لإرساله لأي نافذة", total)
+                    : "اسحب ملفاتك من سطح المكتب أو المتصفح وأفلتها فوق العين";
+            }
+            else if (_activeCategory == "clipboard" && !_searchAllCategories && _searchBox.Text.Length == 0)
+            {
+                _panelHintLabel.Text = string.Format("الحافظة ({0}) • نقرة لنسخ أي نص أو لون أو ملف مجدداً", total);
+            }
+            else
+            {
+                _panelHintLabel.Text = total > 4
+                    ? string.Format("عرض {0} من {1} • مرّر أو استخدم ↑↓", shown, total)
+                    : string.Format("الإجمالي: {0}", total);
+            }
+
+            string emptyMsg;
+            if (_store.IsScanning)
+                emptyMsg = "جاري فحص الأقراص وتجهيز الفهرس...";
+            else if (_activeCategory == "shelf" && _searchBox.Text.Length == 0)
+                emptyMsg = "🧲 الرف السريع فارغ حالياً\r\nاسحب أي ملف أو صورة أو مجلد وأفلته فوق العين للاحتفاظ به هنا ونقله بين البرامج!";
+            else if (_activeCategory == "clipboard" && _searchBox.Text.Length == 0)
+                emptyMsg = "📋 الحافظة الذكية جاهزة\r\nانسخ أي نص أو رابط أو لون (#HEX) أو ملف ليظهر هنا تلقائياً!";
+            else
+                emptyMsg = "لا توجد نتائج مطابقة للبحث";
+
+            bool autoSelect = _searchBox.Text.Trim().Length > 0;
+            _cardList.SetData(items, _store.GetPinnedSnapshot(), emptyMsg, autoSelect);
+        }
+
+        // -- Smart Card & File Action Execution --
+
+        private void SafeSetClipboardText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            _suppressClipboardUntilTicks = DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(500).Ticks;
+            try { Clipboard.SetText(text); } catch { }
+        }
+
+        private void CopyItemDirectlyToClipboard(IndexedItem item)
+        {
+            if (item == null) return;
+            _suppressClipboardUntilTicks = DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(500).Ticks;
+            try
+            {
+                if (item.ActionKind == CardActionKind.ClipboardText ||
+                    item.ActionKind == CardActionKind.ClipboardColor ||
+                    item.ActionKind == CardActionKind.ClipboardLink ||
+                    item.ActionKind == CardActionKind.CalcResult)
+                {
+                    Clipboard.SetText(item.ExtraPayload ?? item.Name ?? "");
+                    ShowFlashStatus("📋 تم النسخ إلى الحافظة ✓", ColSuccess);
+                }
+                else if (!string.IsNullOrEmpty(item.Path) && (File.Exists(item.Path) || Directory.Exists(item.Path)))
+                {
+                    StringCollection sc = new StringCollection();
+                    sc.Add(item.Path);
+                    Clipboard.SetFileDropList(sc);
+                    ShowFlashStatus("📎 تم نسخ الملف (جاهز للصق Ctrl+V في أي برنامج) ✓", ColSuccess);
+                }
+                else if (!string.IsNullOrEmpty(item.Path))
+                {
+                    Clipboard.SetText(item.Path);
+                    ShowFlashStatus("📋 تم نسخ المسار ✓", ColSuccess);
+                }
+            }
+            catch { }
+        }
+
+        private void ActivateCardItem(IndexedItem item)
+        {
+            if (item == null) return;
+
+            if (item.ActionKind == CardActionKind.CalcResult)
+            {
+                SafeSetClipboardText(item.ExtraPayload ?? "");
+                ShowFlashStatus(string.Format("🧮 تم نسخ النتيجة ({0}) ✓", item.ExtraPayload), ColSuccess);
+                TriggerBlink();
+                return;
+            }
+
+            if (item.ActionKind == CardActionKind.ClipboardText ||
+                item.ActionKind == CardActionKind.ClipboardColor ||
+                item.ActionKind == CardActionKind.ClipboardLink)
+            {
+                SafeSetClipboardText(item.ExtraPayload ?? "");
+                ShowFlashStatus("📋 تم النسخ للحافظة (جاهز للصق Ctrl+V) ✓", ColSuccess);
+                TriggerBlink();
+                return;
+            }
+
+            if (item.ActionKind == CardActionKind.ClipboardFile)
+            {
+                CopyItemDirectlyToClipboard(item);
+                TriggerBlink();
+                return;
+            }
+
+            if (item.ActionKind == CardActionKind.WebUrl)
+            {
+                OpenPath(item.ExtraPayload ?? item.Path);
+                Collapse();
+                return;
+            }
+
+            if (item.ActionKind == CardActionKind.SystemCommand)
+            {
+                ExecuteSystemCommand(item.ExtraPayload ?? item.Path);
+                return;
+            }
+
+            LaunchItem(item.Path);
+        }
+
+        private void ExecuteSystemCommand(string cmd)
+        {
+            try
+            {
+                if (cmd == "cmd:lock")
+                {
+                    Collapse();
+                    NativeMethods.LockWorkStation();
+                }
+                else if (cmd == "cmd:snip")
+                {
+                    Collapse();
+                    Process.Start("explorer.exe", "ms-screenclip:");
+                }
+                else if (cmd == "cmd:recycle")
+                {
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        try { NativeMethods.SHEmptyRecycleBin(IntPtr.Zero, null, NativeMethods.SHERB_NOCONFIRMATION | NativeMethods.SHERB_NOPROGRESSUI); }
+                        catch { }
+                    });
+                    ShowFlashStatus("🗑️ تم إفراغ سلة المحذوفات ✓", ColSuccess);
+                }
+                else if (cmd == "cmd:taskmgr")
+                {
+                    Collapse();
+                    Process.Start("taskmgr.exe");
+                }
+                else if (cmd == "cmd:settings")
+                {
+                    Collapse();
+                    Process.Start("explorer.exe", "ms-settings:");
+                }
+                else if (cmd == "cmd:eyecare")
+                {
+                    Collapse();
+                    StartEyeCareBreak();
+                }
+            }
+            catch { }
+        }
+
+        private void LaunchItem(string path)
+        {
+            if (!OpenPath(path))
+            {
+                _store.RemoveMissing(path);
+                UpdateCounts();
+                _statusLabel.Text = "الملف غير موجود (تمت إزالته)";
+                _statusLabel.ForeColor = ColDanger;
+                RenderList();
+                return;
+            }
+            _store.RecordUsage(path);
+            RenderList();
+        }
+
+        private static bool OpenPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    ProcessStartInfo wpsi = new ProcessStartInfo();
+                    wpsi.FileName = path;
+                    wpsi.UseShellExecute = true;
+                    Process.Start(wpsi);
+                    return true;
+                }
+                catch { return false; }
+            }
+            if (path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    Process.Start("explorer.exe", path);
+                    return true;
+                }
+                catch { return false; }
+            }
+            if (!File.Exists(path) && !Directory.Exists(path)) return false;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = path;
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static void RevealInExplorer(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || path.StartsWith("clip://", StringComparison.OrdinalIgnoreCase))
+                    return;
+                if (path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    Process.Start("explorer.exe", "shell:AppsFolder");
+                }
+                else if (File.Exists(path))
+                    Process.Start("explorer.exe", string.Format("/select,\"{0}\"", path));
+                else if (Directory.Exists(path))
+                    Process.Start("explorer.exe", string.Format("\"{0}\"", path));
+                else
+                {
+                    string dir = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                        Process.Start("explorer.exe", string.Format("\"{0}\"", dir));
+                }
+            }
+            catch { }
+        }
+
+        private void TriggerScan()
+        {
+            if (_store.IsScanning) return;
+            _statusLabel.Text = "جاري الفحص...";
+            _statusLabel.ForeColor = ColAccent;
+
+            _store.StartScan(
+                delegate(string msg)
+                {
+                    if (IsDisposed) return;
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            _statusLabel.Text = msg;
+                            _statusLabel.ForeColor = ColAccent;
+                        });
+                    }
+                    catch { }
+                },
+                delegate
+                {
+                    if (IsDisposed) return;
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            UpdateCounts();
+                            RebuildFilterChips();
+                            _statusLabel.Text = "تم التحديث ✓";
+                            _statusLabel.ForeColor = ColSuccess;
+                            if (!string.IsNullOrEmpty(_activeCategory)) RenderList();
+                        });
+                    }
+                    catch { }
+                });
+        }
+
+        private void UpdateCounts()
+        {
+            Dictionary<string, int> counts = _store.GetCounts();
+            foreach (KeyValuePair<string, Label> kv in _catCountLabels)
+            {
+                int val;
+                counts.TryGetValue(kv.Key, out val);
+                kv.Value.Text = val.ToString();
+            }
+        }
+
+        private void CleanupNativeHandles()
+        {
+            _tickTimer.Stop();
+            _guardTimer.Stop();
+            _collapseTimer.Stop();
+            _clipDebounceTimer.Stop();
+            _eyeCareTimer.Stop();
+            _store.StopRealtimeWatchers();
+            DisposePreviewBitmap();
+            try { NativeMethods.UnregisterHotKey(Handle, HotkeyIdPrimary); } catch { }
+            try { NativeMethods.UnregisterHotKey(Handle, HotkeyIdFallback); } catch { }
+            try { NativeMethods.RemoveClipboardFormatListener(Handle); } catch { }
+            _store.Save();
+            _store.SaveShelf();
+            _store.SaveClipboard();
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Dispose();
+            }
+        }
+
+        private void ExitApp()
+        {
+            CleanupNativeHandles();
+            Application.Exit();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            CleanupNativeHandles();
+            base.OnFormClosing(e);
+        }
+    }
+
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main()
+        {
+            bool createdNew;
+            using (Mutex mutex = new Mutex(true, "Local\\EyeDock_SingleInstance_Mutex", out createdNew))
+            {
+                if (!createdNew) return;
+                try { NativeMethods.SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                try
+                {
+                    Application.Run(new EyeDockForm());
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v5.0", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+    }
+}
