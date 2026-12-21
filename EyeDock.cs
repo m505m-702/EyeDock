@@ -1,7 +1,8 @@
-﻿// EyeDock v5.0 - Sovereign Dynamic Island & Living Eye Hub for Windows 10/11 (C# 5.0 / .NET 4.x)
+﻿// EyeDock v5.5 - Ultra-Real HD Living Eyes & Sovereign Dynamic Island Hub for Windows 10/11 (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
-// Exclusive v5.0 Features:
-//   - 10 Living Eye Species (Added Sharingan, Cosmic Galaxy, Fire Phoenix) + Scale & Ghost Stealth Mode
+// Exclusive v5.5 Features:
+//   - 32-Bit Per-Pixel Alpha Layered Window + 2x Supersampled Anatomical HD Eye Engine (Zero Jagged Edges!)
+//   - 15 Living Eye Species (Added Photorealistic Human HD, Bloodshot Horror, Cute Kawaii, Royal Falcon, Cut Diamond)
 //   - Magnetic Drag & Drop Floating Shelf (Yoink/Dropover style) + Drag-Out from ANY card into any app
 //   - Zero-Polling Native Smart Clipboard Vault (Texts, Links, Live Color Swatches, Code, Files)
 //   - Real-Time FileSystemWatcher Instant Indexing (Downloads, Desktop, Screenshots, Documents)
@@ -16,6 +17,7 @@ using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
@@ -174,8 +176,8 @@ namespace EyeDock
 
         public EyeSettings()
         {
-            Shape = "cat";
-            ColorArgb = Color.FromArgb(48, 209, 88).ToArgb();
+            Shape = "real_human";
+            ColorArgb = Color.FromArgb(56, 168, 142).ToArgb();
             HasCustomPos = false;
             CustomX = -1;
             CustomY = -1;
@@ -189,9 +191,9 @@ namespace EyeDock
 
         public void Normalize()
         {
-            if (string.IsNullOrEmpty(Shape)) Shape = "cat";
-            if (ColorArgb == 0) ColorArgb = Color.FromArgb(48, 209, 88).ToArgb();
-            if (EyeScale < 0.70f || EyeScale > 1.50f) EyeScale = 1.0f;
+            if (string.IsNullOrEmpty(Shape)) Shape = "real_human";
+            if (ColorArgb == 0) ColorArgb = Color.FromArgb(56, 168, 142).ToArgb();
+            if (EyeScale < 0.70f || EyeScale > 1.65f) EyeScale = 1.0f;
             if (!InitializedV5)
             {
                 StealthIdle = false;
@@ -249,6 +251,31 @@ namespace EyeDock
         public const uint VK_SPACE = 0x20;
         public const uint SHERB_NOCONFIRMATION = 0x00000001;
         public const uint SHERB_NOPROGRESSUI = 0x00000002;
+        public const byte AC_SRC_OVER = 0x00;
+        public const byte AC_SRC_ALPHA = 0x01;
+        public const uint ULW_ALPHA = 0x00000002;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int x;
+            public int y;
+
+            public POINT(int px, int py)
+            {
+                x = px;
+                y = py;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct FILETIME
@@ -344,6 +371,33 @@ namespace EyeDock
 
         [DllImport("gdi32.dll")]
         public static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
+        public static extern IntPtr CreateCompatibleDC(IntPtr hDC);
+
+        [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
+        public static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll", ExactSpelling = true)]
+        public static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
+
+        [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+        public static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+        public static extern bool UpdateLayeredWindow(
+            IntPtr hwnd,
+            IntPtr hdcDst,
+            ref POINT pptDst,
+            ref SIZE psize,
+            IntPtr hdcSrc,
+            ref POINT pptSrc,
+            uint crKey,
+            ref BLENDFUNCTION pblend,
+            uint dwFlags);
 
         [DllImport("user32.dll")]
         public static extern bool SetProcessDPIAware();
@@ -850,40 +904,196 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Artistic & Realistic Living Eye Renderer (10 Exclusive Species in v5.0!)
+    // 32-Bit Per-Pixel Alpha Layered Window for Floating HD Eye (Zero Jagged Edges!)
+    // -----------------------------------------------------------------------
+
+    public class EyeOverlayForm : Form
+    {
+        private Bitmap _ssBuffer;
+        private Bitmap _finalBuffer;
+        private int _bufW;
+        private int _bufH;
+
+        public Action<Graphics, RectangleF> RenderCallback;
+
+        public EyeOverlayForm()
+        {
+            Text = "EyeDock_LivingEye";
+            FormBorderStyle = FormBorderStyle.None;
+            TopMost = true;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            AllowDrop = true;
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x00080000; // WS_EX_LAYERED (True 32-bit Per-Pixel Alpha!)
+                cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW (Hidden from Alt+Tab)
+                return cp;
+            }
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        public void PresentEye(int screenX, int screenY, int width, int height, byte masterAlpha)
+        {
+            if (IsDisposed || width < 16 || height < 12) return;
+            if (!IsHandleCreated) CreateHandle();
+
+            if (Location.X != screenX || Location.Y != screenY || Width != width || Height != height)
+            {
+                SetBounds(screenX, screenY, width, height);
+            }
+
+            int ssW = width * 2;
+            int ssH = height * 2;
+            if (_ssBuffer == null || _finalBuffer == null || _bufW != width || _bufH != height)
+            {
+                DisposeBuffers();
+                _ssBuffer = new Bitmap(ssW, ssH, PixelFormat.Format32bppArgb);
+                _finalBuffer = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+                _bufW = width;
+                _bufH = height;
+            }
+
+            // 1. Render at 2x Supersampled Retina HD Resolution
+            using (Graphics gHi = Graphics.FromImage(_ssBuffer))
+            {
+                gHi.Clear(Color.Transparent);
+                gHi.SmoothingMode = SmoothingMode.HighQuality;
+                gHi.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                gHi.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                gHi.CompositingQuality = CompositingQuality.HighQuality;
+
+                if (RenderCallback != null)
+                {
+                    RenderCallback(gHi, new RectangleF(0f, 0f, ssW, ssH));
+                }
+            }
+
+            // 2. Downsample cleanly with HighQualityBicubic onto 32-bit ARGB screen surface
+            using (Graphics gOut = Graphics.FromImage(_finalBuffer))
+            {
+                gOut.Clear(Color.Transparent);
+                gOut.SmoothingMode = SmoothingMode.HighQuality;
+                gOut.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                gOut.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                gOut.CompositingQuality = CompositingQuality.HighQuality;
+
+                // Invisible alpha=3 hit-capsule ensures 100% reliable hover, click & file drag-drop
+                using (GraphicsPath hitPad = GraphicsHelper.CreateRoundedRect(4f, 3f, width - 8f, height - 6f, (height - 6f) * 0.48f))
+                using (SolidBrush hitBr = new SolidBrush(Color.FromArgb(3, 0, 0, 0)))
+                {
+                    gOut.FillPath(hitBr, hitPad);
+                }
+
+                gOut.DrawImage(_ssBuffer, new Rectangle(0, 0, width, height), 0, 0, ssW, ssH, GraphicsUnit.Pixel);
+            }
+
+            // 3. Push 32-bit Per-Pixel Premultiplied Alpha Frame to DWM via UpdateLayeredWindow
+            IntPtr screenDc = IntPtr.Zero;
+            IntPtr memDc = IntPtr.Zero;
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr oldBitmap = IntPtr.Zero;
+            try
+            {
+                screenDc = NativeMethods.GetDC(IntPtr.Zero);
+                memDc = NativeMethods.CreateCompatibleDC(screenDc);
+                hBitmap = _finalBuffer.GetHbitmap(Color.FromArgb(0));
+                oldBitmap = NativeMethods.SelectObject(memDc, hBitmap);
+
+                NativeMethods.SIZE winSize = new NativeMethods.SIZE(width, height);
+                NativeMethods.POINT dstPos = new NativeMethods.POINT(screenX, screenY);
+                NativeMethods.POINT srcOrigin = new NativeMethods.POINT(0, 0);
+                NativeMethods.BLENDFUNCTION blend = new NativeMethods.BLENDFUNCTION();
+                blend.BlendOp = NativeMethods.AC_SRC_OVER;
+                blend.BlendFlags = 0;
+                blend.SourceConstantAlpha = masterAlpha;
+                blend.AlphaFormat = NativeMethods.AC_SRC_ALPHA;
+
+                NativeMethods.UpdateLayeredWindow(
+                    Handle, screenDc, ref dstPos, ref winSize,
+                    memDc, ref srcOrigin, 0, ref blend, NativeMethods.ULW_ALPHA);
+            }
+            catch { }
+            finally
+            {
+                if (oldBitmap != IntPtr.Zero && memDc != IntPtr.Zero) NativeMethods.SelectObject(memDc, oldBitmap);
+                if (hBitmap != IntPtr.Zero) NativeMethods.DeleteObject(hBitmap);
+                if (memDc != IntPtr.Zero) NativeMethods.DeleteDC(memDc);
+                if (screenDc != IntPtr.Zero) NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        private void DisposeBuffers()
+        {
+            if (_ssBuffer != null) { try { _ssBuffer.Dispose(); } catch { } _ssBuffer = null; }
+            if (_finalBuffer != null) { try { _finalBuffer.Dispose(); } catch { } _finalBuffer = null; }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) DisposeBuffers();
+            base.Dispose(disposing);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Ultra-Realistic HD Anatomical & Fantasy Living Eye Renderer (15 Species in v5.5!)
     // -----------------------------------------------------------------------
 
     public static class EyeRenderer
     {
         public static readonly KeyValuePair<string, string>[] Shapes = new KeyValuePair<string, string>[]
         {
-            new KeyValuePair<string, string>("cat", "قطة"),
-            new KeyValuePair<string, string>("human", "بشرية"),
-            new KeyValuePair<string, string>("sharingan", "شارينغان"),
-            new KeyValuePair<string, string>("galaxy", "مجرة"),
-            new KeyValuePair<string, string>("phoenix", "عنقاء"),
-            new KeyValuePair<string, string>("wolf", "ذئب"),
-            new KeyValuePair<string, string>("dragon", "تنين"),
-            new KeyValuePair<string, string>("owl", "بومة"),
-            new KeyValuePair<string, string>("masonic", "هرمية"),
-            new KeyValuePair<string, string>("cyber", "سايبربنك")
+            // Row 1: 5 Brand-New v5.5 Ultra-HD Eyes + Realistic Classics (8 items)
+            new KeyValuePair<string, string>("real_human", "✦ بشرية حقيقية"),
+            new KeyValuePair<string, string>("horror", "🩸 مرعبة"),
+            new KeyValuePair<string, string>("cute", "💖 لطيفة"),
+            new KeyValuePair<string, string>("falcon", "🦅 صقر حر"),
+            new KeyValuePair<string, string>("diamond", "💎 ألماسية"),
+            new KeyValuePair<string, string>("cat", "🐱 قطة"),
+            new KeyValuePair<string, string>("human", "👁 كلاسيكية"),
+            new KeyValuePair<string, string>("wolf", "🐺 ذئب"),
+
+            // Row 2: Mythic, Anime & Sci-Fi HD Collection (7 items)
+            new KeyValuePair<string, string>("sharingan", "🌀 شارينغان"),
+            new KeyValuePair<string, string>("galaxy", "🌌 مجرة"),
+            new KeyValuePair<string, string>("phoenix", "🔥 عنقاء"),
+            new KeyValuePair<string, string>("dragon", "🐉 تنين"),
+            new KeyValuePair<string, string>("owl", "🦉 بومة"),
+            new KeyValuePair<string, string>("masonic", "🔺 هرمية"),
+            new KeyValuePair<string, string>("cyber", "🤖 سايبربنك")
         };
 
         public static readonly KeyValuePair<string, Color>[] PresetColors = new KeyValuePair<string, Color>[]
         {
+            new KeyValuePair<string, Color>("بندقي طبيعي", Color.FromArgb(56, 168, 142)),
+            new KeyValuePair<string, Color>("عسلي دافئ", Color.FromArgb(182, 118, 46)),
             new KeyValuePair<string, Color>("زمردي", Color.FromArgb(48, 209, 88)),
             new KeyValuePair<string, Color>("سماوي", Color.FromArgb(56, 189, 248)),
             new KeyValuePair<string, Color>("ذهبي", Color.FromArgb(245, 158, 11)),
-            new KeyValuePair<string, Color>("قرمزي", Color.FromArgb(255, 55, 95)),
+            new KeyValuePair<string, Color>("قرمزي", Color.FromArgb(235, 42, 78)),
             new KeyValuePair<string, Color>("بنفسجي", Color.FromArgb(191, 90, 242)),
             new KeyValuePair<string, Color>("تركوازي", Color.FromArgb(6, 182, 212)),
-            new KeyValuePair<string, Color>("ثلجي", Color.FromArgb(226, 232, 240)),
-            new KeyValuePair<string, Color>("برتقالي", Color.FromArgb(255, 138, 40))
+            new KeyValuePair<string, Color>("رمادي ثلجي", Color.FromArgb(188, 204, 222)),
+            new KeyValuePair<string, Color>("برتقالي ناري", Color.FromArgb(255, 126, 32))
         };
 
         public static bool HasAmbientAnimation(string shape)
         {
-            return shape == "sharingan" || shape == "galaxy" || shape == "phoenix" || shape == "cyber" || shape == "masonic";
+            return shape == "horror" || shape == "cute" || shape == "diamond" ||
+                   shape == "sharingan" || shape == "galaxy" || shape == "phoenix" ||
+                   shape == "cyber" || shape == "masonic";
         }
 
         public static void DrawEye(
@@ -900,22 +1110,35 @@ namespace EyeDock
             bool isDragging,
             bool isDropTarget)
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (bounds.Width < 8f || bounds.Height < 6f) return;
+
+            g.SmoothingMode = SmoothingMode.HighQuality;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
 
             float cx = bounds.X + bounds.Width / 2f;
             float cy = bounds.Y + bounds.Height / 2f;
             float pulse = (float)(0.5 + 0.5 * Math.Sin(glowPhase));
 
-            float fitScale = Math.Min(bounds.Width / 58f, bounds.Height / 30f);
+            // High-definition canonical design grid (96 x 52)
+            float fitScale = Math.Min(bounds.Width / 96f, bounds.Height / 52f);
             GraphicsState savedState = g.Save();
-            float pressBoost = isDragging ? 0.08f : (isDropTarget ? 0.10f : (holdProgress * 0.06f));
-            float scale = (0.64f + pressBoost) * fitScale;
+            float pressBoost = isDragging ? 0.07f : (isDropTarget ? 0.09f : (holdProgress * 0.05f));
+            float scale = (0.91f + pressBoost) * fitScale;
             g.TranslateTransform(cx, cy);
             g.ScaleTransform(scale, scale);
             g.TranslateTransform(-cx, -cy);
             {
-                if (shape == "cat") DrawCatFurAndWhiskers(g, cx, cy);
+                // 0. Soft 3D Floating Per-Pixel Ambient Drop Shadow & Aura
+                DrawFloatingAmbientShadow(g, cx, cy, shape, irisColor, hovered, pulse);
+
+                // 1. Species Orbital Anatomy / Skin Crease / Fur / Feathers / Horror Bruising / Cute Blush
+                if (shape == "real_human") DrawRealHumanOrbitalSkin(g, cx, cy, lookY);
+                else if (shape == "horror") DrawHorrorBruisedSocket(g, cx, cy, pulse, glowPhase);
+                else if (shape == "cute") DrawCuteBlushAndSparkles(g, cx, cy, irisColor, pulse, glowPhase);
+                else if (shape == "falcon") DrawFalconPlumageAndBrow(g, cx, cy);
+                else if (shape == "diamond") DrawDiamondFrostCrown(g, cx, cy, irisColor, pulse, glowPhase);
+                else if (shape == "cat") DrawCatFurAndWhiskers(g, cx, cy);
                 else if (shape == "wolf") DrawWolfFur(g, cx, cy);
                 else if (shape == "dragon") DrawDragonScales(g, cx, cy, irisColor);
                 else if (shape == "owl") DrawOwlFeathers(g, cx, cy);
@@ -923,491 +1146,547 @@ namespace EyeDock
                 else if (shape == "cyber") DrawCyberHousing(g, cx, cy, irisColor, pulse);
                 else if (shape == "phoenix") DrawPhoenixFlames(g, cx, cy, irisColor, pulse);
                 else if (shape == "galaxy") DrawGalaxyHalo(g, cx, cy, irisColor, glowPhase);
-                else DrawHumanEyelidCrease(g, cx, cy);
+                else DrawHumanEyelidCrease(g, cx, cy, lookY);
 
-                float eyeW = 42f;
-                float eyeH = 20f;
-                if (shape == "cat") { eyeW = 42f; eyeH = 21f; }
-                else if (shape == "wolf") { eyeW = 44f; eyeH = 18f; }
-                else if (shape == "dragon") { eyeW = 44f; eyeH = 19f; }
-                else if (shape == "owl") { eyeW = 28f; eyeH = 26f; }
-                else if (shape == "masonic") { eyeW = 28f; eyeH = 14f; }
-                else if (shape == "cyber") { eyeW = 40f; eyeH = 20f; }
-                else if (shape == "sharingan") { eyeW = 42f; eyeH = 21f; }
-                else if (shape == "galaxy") { eyeW = 42f; eyeH = 22f; }
-                else if (shape == "phoenix") { eyeW = 44f; eyeH = 20f; }
+                // 2. Eye Aperture Dimensions per Species (Scaled up to crisp HD coordinate space!)
+                float eyeW = 62f;
+                float eyeH = 29f;
+                if (shape == "real_human") { eyeW = 64f; eyeH = 29.5f; }
+                else if (shape == "horror") { eyeW = 64f; eyeH = 34.5f; }
+                else if (shape == "cute") { eyeW = 60f; eyeH = 36.5f; }
+                else if (shape == "falcon") { eyeW = 60f; eyeH = 29f; }
+                else if (shape == "diamond") { eyeW = 63f; eyeH = 30.5f; }
+                else if (shape == "cat") { eyeW = 62f; eyeH = 30.5f; }
+                else if (shape == "wolf") { eyeW = 65f; eyeH = 26.5f; }
+                else if (shape == "dragon") { eyeW = 66f; eyeH = 28f; }
+                else if (shape == "owl") { eyeW = 42f; eyeH = 39f; }
+                else if (shape == "masonic") { eyeW = 42f; eyeH = 21f; }
+                else if (shape == "cyber") { eyeW = 60f; eyeH = 29f; }
+                else if (shape == "sharingan") { eyeW = 62f; eyeH = 30f; }
+                else if (shape == "galaxy") { eyeW = 62f; eyeH = 32f; }
+                else if (shape == "phoenix") { eyeW = 64f; eyeH = 29.5f; }
 
-                float openFactor = Math.Max(0.03f, 1f - blink);
+                float openFactor = Math.Max(0.02f, 1f - blink);
                 float curH = eyeH * openFactor;
 
-                if (curH < 2.2f)
+                // Subtle physiological upper-eyelid vertical gaze follow
+                float lidFollowY = lookY * 1.6f * openFactor;
+
+                if (curH < 3.4f)
                 {
-                    Color lidCol = shape == "masonic" ? Color.FromArgb(245, 200, 80)
-                        : ((shape == "cyber" || shape == "phoenix" || shape == "galaxy") ? irisColor : Color.FromArgb(215, 222, 234));
-                    using (Pen closedLid = new Pen(lidCol, 2.0f))
-                    {
-                        closedLid.StartCap = LineCap.Round;
-                        closedLid.EndCap = LineCap.Round;
-                        g.DrawBezier(closedLid, cx - eyeW / 2f, cy, cx - eyeW / 4f, cy + 3.5f, cx + eyeW / 4f, cy + 3.5f, cx + eyeW / 2f, cy);
-                    }
+                    DrawClosedEyelidWithRestingLashes(g, shape, cx, cy, eyeW, irisColor);
                 }
-                else using (GraphicsPath eyeContour = CreateEyeContour(shape, cx, cy, eyeW, curH))
+                else using (GraphicsPath eyeContour = CreateEyeContour(shape, cx, cy + lidFollowY * 0.35f, eyeW, curH))
                 {
-                    DrawSclera(g, eyeContour, shape, cx, cy, eyeW, curH);
+                    float maxOffX = eyeW * (shape == "cute" ? 0.19f : 0.23f);
+                    float maxOffY = Math.Max(3.2f, eyeH * 0.20f);
+
+                    // Subtle horror micro-tremor jitter on gaze
+                    float jitterX = 0f;
+                    float jitterY = 0f;
+                    if (shape == "horror")
+                    {
+                        jitterX = (float)(Math.Sin(glowPhase * 19.0) * 0.65 + Math.Cos(glowPhase * 31.0) * 0.45);
+                        jitterY = (float)(Math.Cos(glowPhase * 23.0) * 0.55);
+                    }
+
+                    float ix = cx + lookX * maxOffX + jitterX;
+                    float iy = cy + lookY * maxOffY + jitterY;
+
+                    // 3D Spherical Sclera + Tear Duct + Capillaries
+                    DrawSclera(g, eyeContour, shape, cx, cy + lidFollowY * 0.35f, eyeW, curH, ix, iy, glowPhase);
 
                     Region eyeOldClip = g.Clip;
                     g.SetClip(eyeContour, CombineMode.Intersect);
 
-                    float maxOffX = eyeW * 0.24f;
-                    float maxOffY = Math.Max(2.5f, eyeH * 0.20f);
-                    float ix = cx + lookX * maxOffX;
-                    float iy = cy + lookY * maxOffY;
+                    float irisR = 13.4f;
+                    if (shape == "real_human") irisR = 13.8f;
+                    else if (shape == "cute") irisR = 17.6f;
+                    else if (shape == "horror") irisR = 12.2f;
+                    else if (shape == "falcon") irisR = 14.8f;
+                    else if (shape == "diamond") irisR = 14.2f;
+                    else if (shape == "cat" || shape == "sharingan" || shape == "galaxy") irisR = 14.4f;
+                    else if (shape == "owl") irisR = 16.2f;
+                    else if (shape == "masonic") irisR = 8.6f;
+                    else if (shape == "wolf" || shape == "dragon" || shape == "phoenix") irisR = 13.6f;
+                    if (hovered || isDropTarget) irisR += 0.6f;
 
-                    float irisR = 8.4f;
-                    if (shape == "cat" || shape == "sharingan" || shape == "galaxy") irisR = 9.5f;
-                    else if (shape == "owl") irisR = 10.6f;
-                    else if (shape == "masonic") irisR = 5.6f;
-                    else if (shape == "wolf" || shape == "dragon" || shape == "phoenix") irisR = 8.9f;
-                    if (hovered || isDropTarget) irisR += 0.7f;
+                    // Multi-Layered Macro Photorealistic / Species Iris
+                    DrawDetailedIris(g, shape, ix, iy, irisR, irisColor, hovered || isDropTarget, glowPhase);
 
-                    DrawDetailedIris(g, shape, ix, iy, irisR, irisColor, hovered, glowPhase);
-
+                    // Curved 3D Upper Eyelid & Lash Shadow Cast onto Eyeball
+                    float topEdge = (cy + lidFollowY * 0.35f) - curH / 2f;
+                    float shadowDepth = shape == "horror" ? 15f : (shape == "falcon" ? 14f : 12.5f);
                     using (LinearGradientBrush lidShadow = new LinearGradientBrush(
-                        new PointF(cx, cy - curH / 2f - 2f),
-                        new PointF(cx, cy - curH / 2f + 7f),
-                        Color.FromArgb(145, 5, 5, 10),
-                        Color.FromArgb(0, 5, 5, 10)))
+                        new PointF(cx, topEdge - 2f),
+                        new PointF(cx, topEdge + shadowDepth),
+                        Color.FromArgb(shape == "horror" ? 195 : 155, 6, 5, 12),
+                        Color.FromArgb(0, 6, 5, 12)))
                     {
-                        g.FillRectangle(lidShadow, cx - eyeW, cy - curH / 2f - 2f, eyeW * 2f, 9f);
+                        g.FillRectangle(lidShadow, cx - eyeW, topEdge - 2f, eyeW * 2f, shadowDepth + 2f);
                     }
 
-                    using (SolidBrush glint1 = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
-                    {
-                        g.FillEllipse(glint1, ix + irisR * 0.22f, iy - irisR * 0.52f, 3.2f, 2.8f);
-                    }
-                    using (SolidBrush glint2 = new SolidBrush(Color.FromArgb(140, 255, 255, 255)))
-                    {
-                        g.FillEllipse(glint2, ix - irisR * 0.45f, iy + irisR * 0.28f, 1.8f, 1.8f);
-                    }
+                    // Realistic Studio Window-Pane Corneal Reflections & Species Catchlights
+                    DrawCornealCatchlights(g, shape, ix, iy, irisR, cx, cy, eyeW, curH, glowPhase);
 
                     g.Clip = eyeOldClip;
 
-                    DrawEyelidAndLashes(g, eyeContour, shape, cx, cy, eyeW, curH, blink, irisColor);
+                    // Eyelid Rim, Waterline Meniscus, Falcon Golden Cere & Tapered 3D Eyelashes!
+                    DrawEyelidAndLashes(g, eyeContour, shape, cx, cy + lidFollowY * 0.35f, eyeW, curH, blink, irisColor);
                 }
             }
             g.Restore(savedState);
 
+            // Interactive DropZone / Drag / Long-Press Progress Ring
             if (isDropTarget)
             {
-                using (Pen dropPen = new Pen(Color.FromArgb(230, 6, 182, 212), 2.4f))
+                using (Pen dropPen = new Pen(Color.FromArgb(235, 6, 182, 212), 2.8f))
                 {
                     dropPen.DashStyle = DashStyle.Dash;
-                    g.DrawEllipse(dropPen, bounds.X + 2f, bounds.Y + 1f, bounds.Width - 4f, bounds.Height - 2f);
+                    g.DrawEllipse(dropPen, bounds.X + 4f, bounds.Y + 3f, bounds.Width - 8f, bounds.Height - 6f);
                 }
             }
             else if (isDragging)
             {
-                using (Pen dragPen = new Pen(irisColor, 2.0f))
+                using (Pen dragPen = new Pen(irisColor, 2.4f))
                 {
                     dragPen.DashStyle = DashStyle.Dot;
-                    g.DrawEllipse(dragPen, bounds.X + 3f, bounds.Y + 1.5f, bounds.Width - 6f, bounds.Height - 3f);
+                    g.DrawEllipse(dragPen, bounds.X + 5f, bounds.Y + 3f, bounds.Width - 10f, bounds.Height - 6f);
                 }
             }
             else if (holdProgress > 0.02f)
             {
                 float sweep = Math.Min(360f, holdProgress * 360f);
-                using (Pen trackPen = new Pen(Color.FromArgb(140, 255, 255, 255), 1.6f))
-                using (Pen progPen = new Pen(irisColor, 2.3f))
+                using (Pen trackPen = new Pen(Color.FromArgb(130, 255, 255, 255), 2.0f))
+                using (Pen progPen = new Pen(irisColor, 2.8f))
                 {
                     progPen.StartCap = LineCap.Round;
                     progPen.EndCap = LineCap.Round;
-                    RectangleF arcRect = new RectangleF(bounds.X + 4f, bounds.Y + 2f, bounds.Width - 8f, bounds.Height - 4f);
+                    RectangleF arcRect = new RectangleF(bounds.X + 6f, bounds.Y + 4f, bounds.Width - 12f, bounds.Height - 8f);
                     g.DrawEllipse(trackPen, arcRect);
                     g.DrawArc(progPen, arcRect, -90f, sweep);
                 }
             }
         }
 
-        private static void DrawSclera(Graphics g, GraphicsPath contour, string shape, float cx, float cy, float w, float h)
+        private static void DrawFloatingAmbientShadow(Graphics g, float cx, float cy, string shape, Color irisColor, bool hovered, float pulse)
         {
-            Color centerCol = Color.FromArgb(242, 244, 248);
-            Color edgeCol = Color.FromArgb(175, 182, 196);
-
-            if (shape == "cat")
+            // Multi-pass soft per-pixel shadow so the Eye floats naturally in 3D space over any wallpaper
+            Color auraBase = Color.FromArgb(0, 0, 0);
+            int baseAlpha = 26;
+            if (shape == "horror") { auraBase = Color.FromArgb(38, 4, 8); baseAlpha = 42; }
+            else if (shape == "cute") { auraBase = Color.FromArgb(55, 18, 36); baseAlpha = 24; }
+            else if (shape == "galaxy" || shape == "diamond" || shape == "cyber" || shape == "phoenix")
             {
-                centerCol = Color.FromArgb(236, 242, 224);
-                edgeCol = Color.FromArgb(148, 162, 134);
-            }
-            else if (shape == "wolf")
-            {
-                centerCol = Color.FromArgb(58, 52, 46);
-                edgeCol = Color.FromArgb(20, 18, 18);
-            }
-            else if (shape == "dragon")
-            {
-                centerCol = Color.FromArgb(72, 24, 16);
-                edgeCol = Color.FromArgb(22, 8, 8);
-            }
-            else if (shape == "cyber")
-            {
-                centerCol = Color.FromArgb(18, 32, 46);
-                edgeCol = Color.FromArgb(8, 12, 18);
-            }
-            else if (shape == "galaxy")
-            {
-                centerCol = Color.FromArgb(22, 18, 42);
-                edgeCol = Color.FromArgb(8, 7, 16);
-            }
-            else if (shape == "phoenix")
-            {
-                centerCol = Color.FromArgb(64, 30, 14);
-                edgeCol = Color.FromArgb(24, 10, 6);
-            }
-            else if (shape == "sharingan")
-            {
-                centerCol = Color.FromArgb(238, 236, 240);
-                edgeCol = Color.FromArgb(156, 152, 162);
+                auraBase = ControlPaint.Dark(irisColor, 0.55f);
+                baseAlpha = (int)(26 + 14 * pulse);
             }
 
-            using (PathGradientBrush pgb = new PathGradientBrush(contour))
+            for (int layer = 3; layer >= 1; layer--)
             {
-                pgb.CenterColor = centerCol;
-                pgb.SurroundColors = new Color[] { edgeCol };
-                g.FillPath(pgb, contour);
-            }
-
-            if (shape == "human" || shape == "cat" || shape == "sharingan")
-            {
-                using (SolidBrush tearBr = new SolidBrush(Color.FromArgb(165, 205, 120, 125)))
+                float rx = 34f + layer * 4.2f;
+                float ry = 17f + layer * 2.8f;
+                int a = Math.Max(4, (baseAlpha / layer) + (hovered ? 6 : 0));
+                using (SolidBrush sb = new SolidBrush(Color.FromArgb(Math.Min(90, a), auraBase)))
                 {
-                    g.FillEllipse(tearBr, cx - w / 2f + 1.2f, cy - 2.2f, 4.5f, 4.4f);
+                    g.FillEllipse(sb, cx - rx, cy - ry + 1.5f, rx * 2f, ry * 2f);
                 }
             }
         }
 
-        private static void DrawDetailedIris(
-            Graphics g, string shape, float ix, float iy, float r, Color irisColor, bool hovered, float phase)
+        private static void DrawClosedEyelidWithRestingLashes(Graphics g, string shape, float cx, float cy, float eyeW, Color irisColor)
         {
-            // Special Sharingan Iris: Hypnotic crimson/custom ring + 3 orbiting Tomoe marks
-            if (shape == "sharingan")
+            Color lidCol = shape == "masonic" ? Color.FromArgb(245, 200, 80)
+                : (shape == "falcon" ? Color.FromArgb(228, 178, 52)
+                : (shape == "horror" ? Color.FromArgb(145, 28, 34)
+                : ((shape == "cyber" || shape == "phoenix" || shape == "galaxy" || shape == "diamond") ? irisColor : Color.FromArgb(58, 46, 48))));
+
+            float hw = eyeW / 2f;
+            using (Pen closedShadow = new Pen(Color.FromArgb(85, 15, 10, 14), 3.4f))
+            using (Pen closedLid = new Pen(lidCol, 2.2f))
             {
-                using (GraphicsPath ip = new GraphicsPath())
-                {
-                    ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
-                    using (PathGradientBrush pgb = new PathGradientBrush(ip))
-                    {
-                        pgb.CenterColor = ControlPaint.Light(irisColor, 0.22f);
-                        pgb.SurroundColors = new Color[] { ControlPaint.Dark(irisColor, 0.55f) };
-                        g.FillPath(pgb, ip);
-                    }
-                }
-
-                float orbitR = r * 0.58f;
-                using (Pen orbitPen = new Pen(Color.FromArgb(185, 12, 8, 12), 0.95f))
-                using (Pen limbalPen = new Pen(Color.FromArgb(230, 8, 6, 10), 1.7f))
-                {
-                    g.DrawEllipse(orbitPen, ix - orbitR, iy - orbitR, orbitR * 2f, orbitR * 2f);
-                    g.DrawEllipse(limbalPen, ix - r, iy - r, r * 2f, r * 2f);
-                }
-
-                // 3 Rotating Tomoe
-                using (SolidBrush tomoeBr = new SolidBrush(Color.FromArgb(240, 10, 8, 12)))
-                using (Pen tailPen = new Pen(Color.FromArgb(240, 10, 8, 12), 1.35f))
-                {
-                    tailPen.EndCap = LineCap.Round;
-                    for (int t = 0; t < 3; t++)
-                    {
-                        double a = phase * 0.85 + (t * Math.PI * 2.0 / 3.0);
-                        float tx = ix + (float)(Math.Cos(a) * orbitR);
-                        float ty = iy + (float)(Math.Sin(a) * orbitR);
-                        g.FillEllipse(tomoeBr, tx - 1.7f, ty - 1.7f, 3.4f, 3.4f);
-
-                        float tailX = ix + (float)(Math.Cos(a - 0.42) * (orbitR * 1.12f));
-                        float tailY = iy + (float)(Math.Sin(a - 0.42) * (orbitR * 1.12f));
-                        g.DrawLine(tailPen, tx, ty, tailX, tailY);
-                    }
-                }
-
-                using (SolidBrush coreBr = new SolidBrush(Color.FromArgb(10, 8, 12)))
-                {
-                    g.FillEllipse(coreBr, ix - 2.3f, iy - 2.3f, 4.6f, 4.6f);
-                }
-                return;
+                closedShadow.StartCap = LineCap.Round; closedShadow.EndCap = LineCap.Round;
+                closedLid.StartCap = LineCap.Round; closedLid.EndCap = LineCap.Round;
+                g.DrawBezier(closedShadow, cx - hw, cy + 1f, cx - hw * 0.45f, cy + 6.5f, cx + hw * 0.45f, cy + 6.5f, cx + hw, cy + 1f);
+                g.DrawBezier(closedLid, cx - hw, cy, cx - hw * 0.45f, cy + 5.2f, cx + hw * 0.45f, cy + 5.2f, cx + hw, cy);
             }
 
-            // Special Cosmic Galaxy Iris: Swirling nebula & orbiting starlight
-            if (shape == "galaxy")
+            // Downward-resting eyelashes during blink for lifelike realism!
+            if (shape == "real_human" || shape == "human" || shape == "cute" || shape == "cat" || shape == "diamond")
             {
-                using (GraphicsPath ip = new GraphicsPath())
+                Color lashCol = shape == "diamond" ? Color.FromArgb(220, 225, 240, 255) : Color.FromArgb(215, 20, 16, 22);
+                using (Pen restLash = new Pen(lashCol, 1.35f))
                 {
-                    ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
-                    using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                    restLash.EndCap = LineCap.Round;
+                    int count = shape == "real_human" ? 11 : 8;
+                    for (int i = 0; i < count; i++)
                     {
-                        pgb.CenterColor = Color.FromArgb(255, Math.Min(255, irisColor.R + 60), Math.Min(255, irisColor.G + 40), 255);
-                        pgb.SurroundColors = new Color[] { Color.FromArgb(255, 22, 14, 48) };
-                        g.FillPath(pgb, ip);
+                        float t = (i + 0.5f) / count;
+                        float lx = cx - hw * 0.82f + t * (eyeW * 0.82f);
+                        float dip = (float)Math.Sin(t * Math.PI) * 4.2f;
+                        float ly = cy + dip;
+                        float fan = (t - 0.5f) * 7f;
+                        g.DrawBezier(restLash, lx, ly, lx + fan * 0.4f, ly + 3.5f, lx + fan * 0.8f, ly + 5.5f, lx + fan, ly + 6.5f);
                     }
                 }
+            }
+        }
 
-                using (Pen armPen = new Pen(Color.FromArgb(145, irisColor), 1.25f))
-                using (SolidBrush starBr = new SolidBrush(Color.FromArgb(230, 255, 255, 255)))
+        // -- Species Orbital Surroundings (5 New HD Species + 10 Upgraded Classics) --
+
+        private static void DrawRealHumanOrbitalSkin(Graphics g, float cx, float cy, float lookY)
+        {
+            // Soft anatomical upper eyelid fold & warm dermal shading
+            float creaseLift = -lookY * 1.3f;
+            using (GraphicsPath socketGlow = new GraphicsPath())
+            {
+                socketGlow.AddEllipse(cx - 38f, cy - 21f, 76f, 42f);
+                using (PathGradientBrush pgb = new PathGradientBrush(socketGlow))
                 {
-                    for (int s = 0; s < 4; s++)
-                    {
-                        float startDeg = (float)((phase * 38.0) + s * 90.0);
-                        g.DrawArc(armPen, ix - r * 0.72f, iy - r * 0.72f, r * 1.44f, r * 1.44f, startDeg, 58f);
-
-                        double sa = phase * 0.6 + s * 1.57;
-                        float sx = ix + (float)(Math.Cos(sa) * r * 0.56f);
-                        float sy = iy + (float)(Math.Sin(sa) * r * 0.56f);
-                        g.FillEllipse(starBr, sx - 0.9f, sy - 0.9f, 1.8f, 1.8f);
-                    }
+                    pgb.CenterColor = Color.FromArgb(62, 168, 122, 108);
+                    pgb.SurroundColors = new Color[] { Color.FromArgb(0, 168, 122, 108) };
+                    g.FillPath(pgb, socketGlow);
                 }
-
-                using (Pen limbal = new Pen(Color.FromArgb(190, irisColor), 1.2f))
-                using (SolidBrush blackHole = new SolidBrush(Color.FromArgb(6, 5, 14)))
-                {
-                    g.DrawEllipse(limbal, ix - r, iy - r, r * 2f, r * 2f);
-                    g.FillEllipse(blackHole, ix - 3.0f, iy - 3.0f, 6.0f, 6.0f);
-                }
-                return;
             }
 
-            // Standard & Phoenix Multi-Layered Radial Iris
-            using (GraphicsPath ip = new GraphicsPath())
+            // Warm dermal upper-eyelid cushion volume so dark eyelashes stand out crisply even on dark backgrounds!
+            using (GraphicsPath lidCushion = new GraphicsPath())
             {
-                ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
-                using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                lidCushion.AddEllipse(cx - 34f, cy - 19f + creaseLift * 0.6f, 68f, 26f);
+                using (PathGradientBrush lpb = new PathGradientBrush(lidCushion))
                 {
-                    pgb.CenterColor = shape == "phoenix"
-                        ? Color.FromArgb(255, 255, 238, 130)
-                        : ControlPaint.Light(irisColor, 0.35f);
-                    pgb.SurroundColors = new Color[]
+                    lpb.CenterColor = Color.FromArgb(92, 206, 158, 140);
+                    lpb.SurroundColors = new Color[] { Color.FromArgb(0, 175, 128, 112) };
+                    g.FillPath(lpb, lidCushion);
+                }
+            }
+
+            // Double-eyelid palpebral sulcus crease (shadow + subtle highlight edge)
+            using (Pen sulcusShadow = new Pen(Color.FromArgb(115, 74, 46, 42), 2.1f))
+            using (Pen sulcusCrisp = new Pen(Color.FromArgb(165, 52, 30, 28), 1.15f))
+            using (Pen lidHighlight = new Pen(Color.FromArgb(55, 255, 232, 220), 1.2f))
+            {
+                sulcusShadow.StartCap = LineCap.Round; sulcusShadow.EndCap = LineCap.Round;
+                sulcusCrisp.StartCap = LineCap.Round; sulcusCrisp.EndCap = LineCap.Round;
+
+                g.DrawBezier(sulcusShadow,
+                    cx - 33f, cy - 4f,
+                    cx - 16f, cy - 22.5f + creaseLift,
+                    cx + 15f, cy - 23f + creaseLift,
+                    cx + 34f, cy - 5f);
+                g.DrawBezier(sulcusCrisp,
+                    cx - 32f, cy - 4.2f,
+                    cx - 15f, cy - 21.8f + creaseLift,
+                    cx + 15f, cy - 22.2f + creaseLift,
+                    cx + 33f, cy - 5.2f);
+                g.DrawBezier(lidHighlight,
+                    cx - 26f, cy - 4f,
+                    cx - 12f, cy - 19f + creaseLift,
+                    cx + 12f, cy - 19f + creaseLift,
+                    cx + 26f, cy - 4.5f);
+            }
+
+            // Subtle lower orbital tear-trough / aegyo-sal contour
+            using (Pen lowerFold = new Pen(Color.FromArgb(62, 110, 72, 68), 1.2f))
+            {
+                lowerFold.StartCap = LineCap.Round; lowerFold.EndCap = LineCap.Round;
+                g.DrawBezier(lowerFold, cx - 26f, cy + 11f, cx - 10f, cy + 19.5f, cx + 10f, cy + 19.5f, cx + 27f, cy + 10.5f);
+            }
+        }
+
+        private static void DrawHorrorBruisedSocket(Graphics g, float cx, float cy, float pulse, float phase)
+        {
+            // Deep necrotic hollow eye-bags & pulsing dark blood aura
+            using (GraphicsPath hollow = new GraphicsPath())
+            {
+                hollow.AddEllipse(cx - 42f, cy - 24f, 84f, 48f);
+                using (PathGradientBrush pgb = new PathGradientBrush(hollow))
+                {
+                    pgb.CenterColor = Color.FromArgb((int)(145 + 35 * pulse), 48, 8, 16);
+                    pgb.SurroundColors = new Color[] { Color.FromArgb(0, 18, 4, 8) };
+                    g.FillPath(pgb, hollow);
+                }
+            }
+
+            // Dark sunken bruised creases & creeping shadow veins outside the lid
+            using (Pen darkCrease = new Pen(Color.FromArgb(185, 22, 6, 12), 2.3f))
+            using (Pen bloodSeep = new Pen(Color.FromArgb(135, 135, 12, 24), 1.15f))
+            {
+                darkCrease.StartCap = LineCap.Round; darkCrease.EndCap = LineCap.Round;
+                bloodSeep.StartCap = LineCap.Round; bloodSeep.EndCap = LineCap.Round;
+
+                g.DrawBezier(darkCrease, cx - 35f, cy - 6f, cx - 16f, cy - 24f, cx + 16f, cy - 24f, cx + 35f, cy - 6f);
+                g.DrawBezier(darkCrease, cx - 32f, cy + 9f, cx - 14f, cy + 23f, cx + 14f, cy + 23f, cx + 32f, cy + 9f);
+
+                // Dripping / creeping dark blood streaks below lower lid
+                for (int i = -3; i <= 3; i++)
+                {
+                    float vx = cx + i * 7.5f;
+                    float sway = (float)Math.Sin(phase * 2.0 + i) * 1.4f;
+                    float dropLen = (i == 0 || Math.Abs(i) == 2) ? 7.5f : 4.8f;
+                    g.DrawBezier(bloodSeep, vx, cy + 15f, vx + sway, cy + 15f + dropLen * 0.5f, vx - sway, cy + 15f + dropLen * 0.8f, vx + sway * 0.5f, cy + 15f + dropLen);
+                }
+            }
+        }
+
+        private static void DrawCuteBlushAndSparkles(Graphics g, float cx, float cy, Color accent, float pulse, float phase)
+        {
+            // Soft rosy kawaii cheek blush pads below outer corners
+            foreach (int dir in new int[] { -1, 1 })
+            {
+                float bx = cx + dir * 24f;
+                float by = cy + 14.5f;
+                using (GraphicsPath blushPath = new GraphicsPath())
+                {
+                    blushPath.AddEllipse(bx - 13f, by - 6.5f, 26f, 13f);
+                    using (PathGradientBrush pgb = new PathGradientBrush(blushPath))
                     {
-                        shape == "phoenix" ? irisColor : ControlPaint.Dark(irisColor, 0.52f)
+                        pgb.CenterColor = Color.FromArgb(115, 255, 112, 156);
+                        pgb.SurroundColors = new Color[] { Color.FromArgb(0, 255, 112, 156) };
+                        g.FillPath(pgb, blushPath);
+                    }
+                }
+                // Cute anime diagonal blush ticks
+                using (Pen tickPen = new Pen(Color.FromArgb(135, 255, 135, 175), 1.15f))
+                {
+                    tickPen.StartCap = LineCap.Round; tickPen.EndCap = LineCap.Round;
+                    g.DrawLine(tickPen, bx - 3.5f, by + 1.8f, bx - 1.2f, by - 1.8f);
+                    g.DrawLine(tickPen, bx + 1.0f, by + 1.8f, bx + 3.3f, by - 1.8f);
+                }
+            }
+
+            // Soft doll upper lid crease
+            using (Pen dollCrease = new Pen(Color.FromArgb(95, 175, 118, 125), 1.35f))
+            {
+                dollCrease.StartCap = LineCap.Round; dollCrease.EndCap = LineCap.Round;
+                g.DrawBezier(dollCrease, cx - 26f, cy - 10f, cx - 12f, cy - 23.5f, cx + 12f, cy - 23.5f, cx + 26f, cy - 10f);
+            }
+
+            // Twinkling 4-point starlight sparkles floating outside upper corners
+            float s1 = 2.6f + pulse * 1.1f;
+            float s2 = 2.2f + (1f - pulse) * 1.0f;
+            DrawFourPointStar(g, cx + 35f, cy - 13f, s1, Color.FromArgb(225, 255, 245, 190));
+            DrawFourPointStar(g, cx - 34f, cy - 11f, s2, Color.FromArgb(200, ControlPaint.Light(accent, 0.55f)));
+        }
+
+        private static void DrawFalconPlumageAndBrow(Graphics g, float cx, float cy)
+        {
+            // Dense swept-back royal falcon micro-feathers around eye socket
+            Color umber = Color.FromArgb(165, 92, 66, 46);
+            Color cream = Color.FromArgb(145, 224, 206, 176);
+            Color slate = Color.FromArgb(170, 48, 44, 42);
+
+            using (Pen pUmber = new Pen(umber, 1.7f))
+            using (Pen pCream = new Pen(cream, 1.25f))
+            using (Pen pSlate = new Pen(slate, 1.4f))
+            {
+                pUmber.EndCap = LineCap.Round; pCream.EndCap = LineCap.Round; pSlate.EndCap = LineCap.Round;
+                for (int a = 0; a < 32; a++)
+                {
+                    double rad = (a * Math.PI * 2.0) / 32.0;
+                    float x1 = cx + (float)(Math.Cos(rad) * 26.0);
+                    float y1 = cy + (float)(Math.Sin(rad) * 13.5);
+                    float x2 = cx + (float)(Math.Cos(rad) * 39.0) + (Math.Cos(rad) >= 0 ? 4.5f : -4.5f);
+                    float y2 = cy + (float)(Math.Sin(rad) * 20.5);
+                    Pen chosen = (a % 3 == 0) ? pCream : ((a % 2 == 0) ? pUmber : pSlate);
+                    g.DrawLine(chosen, x1, y1, x2, y2);
+                }
+            }
+
+            // Organic curved raptor supraorbital brow ridge with layered feather barbs!
+            using (GraphicsPath browPath = new GraphicsPath())
+            {
+                browPath.AddBezier(cx - 37f, cy - 4.5f, cx - 18f, cy - 21f, cx + 18f, cy - 22f, cx + 40f, cy - 7.5f);
+                browPath.AddBezier(cx + 40f, cy - 7.5f, cx + 18f, cy - 14.5f, cx - 16f, cy - 13.5f, cx - 37f, cy - 4.5f);
+                browPath.CloseFigure();
+                using (LinearGradientBrush browBr = new LinearGradientBrush(
+                    new PointF(cx, cy - 23f), new PointF(cx, cy - 4f),
+                    Color.FromArgb(225, 108, 82, 56), Color.FromArgb(240, 38, 30, 24)))
+                using (Pen browHighlight = new Pen(Color.FromArgb(175, 224, 198, 156), 1.15f))
+                {
+                    g.FillPath(browBr, browPath);
+                    g.DrawBezier(browHighlight, cx - 35f, cy - 5.5f, cx - 16f, cy - 20.2f, cx + 17f, cy - 21.2f, cx + 38f, cy - 8f);
+                }
+            }
+        }
+
+        private static void DrawDiamondFrostCrown(Graphics g, float cx, float cy, Color accent, float pulse, float phase)
+        {
+            Color crystalLight = Color.FromArgb((int)(140 + 60 * pulse), 230, 245, 255);
+            Color crystalTint = Color.FromArgb(110, accent);
+            using (Pen shardPen = new Pen(crystalLight, 1.2f))
+            using (SolidBrush shardFill = new SolidBrush(crystalTint))
+            {
+                for (int i = -4; i <= 4; i++)
+                {
+                    float sx = cx + i * 7.8f;
+                    float sy = cy - 16.5f - (4 - Math.Abs(i)) * 1.1f;
+                    float h = (i % 2 == 0) ? 6.2f : 4.2f;
+                    PointF[] diamond = new PointF[]
+                    {
+                        new PointF(sx, sy - h),
+                        new PointF(sx + 2.4f, sy - h * 0.35f),
+                        new PointF(sx, sy + 1.2f),
+                        new PointF(sx - 2.4f, sy - h * 0.35f)
                     };
-                    g.FillPath(pgb, ip);
+                    g.FillPolygon(shardFill, diamond);
+                    g.DrawPolygon(shardPen, diamond);
                 }
             }
-
-            int spokes = (shape == "cyber") ? 12 : 24;
-            using (Pen fiberLight = new Pen(Color.FromArgb(shape == "phoenix" ? 130 : 80, 255, 255, 220), 0.75f))
-            using (Pen fiberDark = new Pen(Color.FromArgb(75, 10, 10, 16), 0.7f))
-            {
-                for (int i = 0; i < spokes; i++)
-                {
-                    double ang = (i * Math.PI * 2.0) / spokes + ((shape == "cyber" || shape == "phoenix") ? phase * 0.35 : 0.0);
-                    float r1 = r * 0.28f;
-                    float r2 = r * 0.92f;
-                    float x1 = ix + (float)(Math.Cos(ang) * r1);
-                    float y1 = iy + (float)(Math.Sin(ang) * r1);
-                    float x2 = ix + (float)(Math.Cos(ang) * r2);
-                    float y2 = iy + (float)(Math.Sin(ang) * r2);
-                    g.DrawLine((i % 2 == 0) ? fiberLight : fiberDark, x1, y1, x2, y2);
-                }
-            }
-
-            if (shape == "human" || shape == "cat" || shape == "wolf")
-            {
-                using (Pen colPen = new Pen(Color.FromArgb(95, 255, 215, 110), 1.2f))
-                {
-                    g.DrawEllipse(colPen, ix - r * 0.52f, iy - r * 0.52f, r * 1.04f, r * 1.04f);
-                }
-            }
-
-            using (Pen limbal = new Pen(Color.FromArgb(195, 6, 8, 12), 1.5f))
-            {
-                g.DrawEllipse(limbal, ix - r, iy - r, r * 2f, r * 2f);
-            }
-
-            if (shape == "cat" || shape == "dragon" || shape == "phoenix")
-            {
-                float slitW = shape == "dragon" ? 2.8f : (shape == "phoenix" ? 3.2f : (hovered ? 4.2f : 2.6f));
-                float slitH = r * 1.82f;
-                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(6, 6, 10)))
-                {
-                    g.FillEllipse(pBr, ix - slitW / 2f, iy - slitH / 2f, slitW, slitH);
-                }
-                if (shape == "dragon" || shape == "phoenix")
-                {
-                    using (Pen emberPen = new Pen(Color.FromArgb(200, 255, 220, 95), 0.95f))
-                    {
-                        g.DrawEllipse(emberPen, ix - slitW / 2f, iy - slitH / 2f, slitW, slitH);
-                    }
-                }
-            }
-            else if (shape == "cyber")
-            {
-                using (Pen hud = new Pen(Color.FromArgb(215, Color.White), 0.9f))
-                {
-                    g.DrawEllipse(hud, ix - r * 0.65f, iy - r * 0.65f, r * 1.3f, r * 1.3f);
-                    g.DrawLine(hud, ix - r, iy, ix - 3.5f, iy);
-                    g.DrawLine(hud, ix + 3.5f, iy, ix + r, iy);
-                }
-                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(5, 10, 18)))
-                {
-                    g.FillEllipse(pBr, ix - 2.8f, iy - 2.8f, 5.6f, 5.6f);
-                }
-            }
-            else
-            {
-                float pr = shape == "owl" ? 5.2f : (shape == "masonic" ? 2.5f : (hovered ? 3.9f : 3.3f));
-                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(6, 6, 10)))
-                {
-                    g.FillEllipse(pBr, ix - pr, iy - pr, pr * 2f, pr * 2f);
-                }
-            }
+            DrawFourPointStar(g, cx + (float)Math.Cos(phase) * 34f, cy - 10f, 2.5f, Color.FromArgb(210, 255, 255, 255));
         }
 
         private static void DrawPhoenixFlames(Graphics g, float cx, float cy, Color accent, float pulse)
         {
-            int a1 = (int)(130 + 65 * pulse);
-            using (Pen flameOuter = new Pen(Color.FromArgb(a1, accent), 1.6f))
-            using (Pen flameGold = new Pen(Color.FromArgb(165, 255, 215, 90), 1.1f))
+            int a1 = (int)(140 + 65 * pulse);
+            using (Pen flameOuter = new Pen(Color.FromArgb(a1, accent), 2.1f))
+            using (Pen flameGold = new Pen(Color.FromArgb(180, 255, 220, 95), 1.4f))
             {
                 flameOuter.EndCap = LineCap.Round;
                 flameGold.EndCap = LineCap.Round;
 
-                // Sweeping fiery wing plumes left & right
                 for (int i = 0; i < 4; i++)
                 {
-                    float dy = -6f + i * 3.8f;
-                    float span = 26f + (3 - i) * 4.5f;
-                    g.DrawBezier(flameOuter, cx + 16f, cy + dy * 0.4f, cx + 22f, cy + dy - 4f, cx + span - 4f, cy + dy - 6f, cx + span, cy + dy - 8f);
-                    g.DrawBezier(flameOuter, cx - 16f, cy + dy * 0.4f, cx - 22f, cy + dy - 4f, cx - span + 4f, cy + dy - 6f, cx - span, cy + dy - 8f);
+                    float dy = -8f + i * 5.2f;
+                    float span = 34f + (3 - i) * 6.0f;
+                    g.DrawBezier(flameOuter, cx + 22f, cy + dy * 0.4f, cx + 30f, cy + dy - 5f, cx + span - 5f, cy + dy - 8f, cx + span, cy + dy - 11f);
+                    g.DrawBezier(flameOuter, cx - 22f, cy + dy * 0.4f, cx - 30f, cy + dy - 5f, cx - span + 5f, cy + dy - 8f, cx - span, cy + dy - 11f);
                 }
-                g.DrawBezier(flameGold, cx - 12f, cy - 11f, cx - 4f, cy - 19f, cx + 4f, cy - 19f, cx + 12f, cy - 11f);
+                g.DrawBezier(flameGold, cx - 18f, cy - 15f, cx - 6f, cy - 25f, cx + 6f, cy - 25f, cx + 18f, cy - 15f);
             }
         }
 
         private static void DrawGalaxyHalo(Graphics g, float cx, float cy, Color accent, float phase)
         {
-            using (Pen orbit = new Pen(Color.FromArgb(85, accent), 1.0f))
-            using (SolidBrush star = new SolidBrush(Color.FromArgb(190, 235, 245, 255)))
+            using (Pen orbit = new Pen(Color.FromArgb(95, accent), 1.3f))
+            using (SolidBrush star = new SolidBrush(Color.FromArgb(215, 235, 245, 255)))
             {
-                g.DrawEllipse(orbit, cx - 32f, cy - 14f, 64f, 28f);
-                for (int i = 0; i < 4; i++)
+                g.DrawEllipse(orbit, cx - 42f, cy - 19f, 84f, 38f);
+                for (int i = 0; i < 5; i++)
                 {
-                    double a = phase * 0.5 + i * (Math.PI / 2.0);
-                    float sx = cx + (float)(Math.Cos(a) * 32.0);
-                    float sy = cy + (float)(Math.Sin(a) * 14.0);
-                    g.FillEllipse(star, sx - 1.4f, sy - 1.4f, 2.8f, 2.8f);
+                    double a = phase * 0.5 + i * (Math.PI * 2.0 / 5.0);
+                    float sx = cx + (float)(Math.Cos(a) * 42.0);
+                    float sy = cy + (float)(Math.Sin(a) * 19.0);
+                    g.FillEllipse(star, sx - 1.8f, sy - 1.8f, 3.6f, 3.6f);
                 }
             }
         }
 
         private static void DrawCatFurAndWhiskers(Graphics g, float cx, float cy)
         {
-            Color furBase = Color.FromArgb(95, 155, 142, 130);
-            Color furLight = Color.FromArgb(115, 205, 192, 175);
-            using (Pen pDark = new Pen(furBase, 1.3f))
-            using (Pen pLight = new Pen(furLight, 1.0f))
+            Color furBase = Color.FromArgb(115, 155, 142, 130);
+            Color furLight = Color.FromArgb(135, 215, 202, 185);
+            using (Pen pDark = new Pen(furBase, 1.6f))
+            using (Pen pLight = new Pen(furLight, 1.2f))
             {
                 pDark.StartCap = LineCap.Round; pDark.EndCap = LineCap.Round;
                 pLight.StartCap = LineCap.Round; pLight.EndCap = LineCap.Round;
 
-                for (int i = -7; i <= 7; i++)
+                for (int i = -8; i <= 8; i++)
                 {
-                    float x = cx + i * 4.8f;
-                    float arcY = cy - 11f - (float)Math.Cos(i * 0.22) * 3.5f;
-                    float tilt = i * 0.85f;
-                    g.DrawLine((i % 2 == 0) ? pDark : pLight, x, arcY + 4f, x + tilt, arcY - 4.5f);
+                    float x = cx + i * 5.2f;
+                    float arcY = cy - 15f - (float)Math.Cos(i * 0.22) * 4.5f;
+                    float tilt = i * 1.1f;
+                    g.DrawLine((i % 2 == 0) ? pDark : pLight, x, arcY + 5f, x + tilt, arcY - 6f);
 
-                    float lowY = cy + 11f + (float)Math.Cos(i * 0.22) * 2.5f;
-                    g.DrawLine(pDark, x, lowY - 2f, x + tilt * 0.7f, lowY + 4f);
+                    float lowY = cy + 15f + (float)Math.Cos(i * 0.22) * 3.2f;
+                    g.DrawLine(pDark, x, lowY - 3f, x + tilt * 0.7f, lowY + 5.5f);
                 }
 
-                using (Pen whisker = new Pen(Color.FromArgb(145, 230, 226, 218), 0.85f))
+                using (Pen whisker = new Pen(Color.FromArgb(160, 236, 232, 224), 1.05f))
                 {
-                    g.DrawBezier(whisker, cx + 19f, cy - 8f, cx + 27f, cy - 13f, cx + 34f, cy - 14f, cx + 41f, cy - 11f);
-                    g.DrawBezier(whisker, cx + 21f, cy - 4f, cx + 29f, cy - 7f, cx + 36f, cy - 7f, cx + 43f, cy - 4f);
-                    g.DrawBezier(whisker, cx - 19f, cy - 8f, cx - 27f, cy - 13f, cx - 34f, cy - 14f, cx - 41f, cy - 11f);
+                    g.DrawBezier(whisker, cx + 25f, cy - 11f, cx + 34f, cy - 17f, cx + 41f, cy - 19f, cx + 46f, cy - 15f);
+                    g.DrawBezier(whisker, cx + 27f, cy - 5f, cx + 36f, cy - 9f, cx + 42f, cy - 9f, cx + 47f, cy - 6f);
+                    g.DrawBezier(whisker, cx - 25f, cy - 11f, cx - 34f, cy - 17f, cx - 41f, cy - 19f, cx - 46f, cy - 15f);
                 }
             }
         }
 
         private static void DrawWolfFur(Graphics g, float cx, float cy)
         {
-            using (Pen fur1 = new Pen(Color.FromArgb(115, 138, 148, 162), 1.5f))
-            using (Pen fur2 = new Pen(Color.FromArgb(95, 200, 210, 224), 1.0f))
+            using (Pen fur1 = new Pen(Color.FromArgb(130, 138, 148, 162), 1.8f))
+            using (Pen fur2 = new Pen(Color.FromArgb(115, 208, 218, 232), 1.25f))
             {
                 fur1.EndCap = LineCap.Round; fur2.EndCap = LineCap.Round;
-                for (int i = -8; i <= 8; i++)
+                for (int i = -9; i <= 9; i++)
                 {
-                    float x = cx + i * 4.5f;
-                    float yTop = cy - 11f - (float)Math.Abs(i) * 0.3f;
-                    g.DrawLine((i % 2 == 0) ? fur1 : fur2, x, yTop + 3f, x + i * 1.1f, yTop - 6f);
-                    g.DrawLine(fur1, x, cy + 10f, x + i * 0.8f, cy + 16f);
+                    float x = cx + i * 4.8f;
+                    float yTop = cy - 14.5f - (float)Math.Abs(i) * 0.35f;
+                    g.DrawLine((i % 2 == 0) ? fur1 : fur2, x, yTop + 4f, x + i * 1.3f, yTop - 7.5f);
+                    g.DrawLine(fur1, x, cy + 13.5f, x + i * 0.9f, cy + 20.5f);
                 }
             }
         }
 
         private static void DrawDragonScales(Graphics g, float cx, float cy, Color accent)
         {
-            using (Pen scalePen = new Pen(Color.FromArgb(115, accent), 1.0f))
-            using (SolidBrush scaleFill = new SolidBrush(Color.FromArgb(45, accent)))
+            using (Pen scalePen = new Pen(Color.FromArgb(135, accent), 1.25f))
+            using (SolidBrush scaleFill = new SolidBrush(Color.FromArgb(55, accent)))
             {
                 for (int i = -4; i <= 4; i++)
                 {
-                    float sx = cx + i * 9f - 4f;
-                    g.FillEllipse(scaleFill, sx, cy - 18f, 9f, 7f);
-                    g.DrawArc(scalePen, sx, cy - 18f, 9f, 7f, 0, 180);
+                    float sx = cx + i * 11.5f - 5.5f;
+                    g.FillEllipse(scaleFill, sx, cy - 23f, 11.5f, 8.5f);
+                    g.DrawArc(scalePen, sx, cy - 23f, 11.5f, 8.5f, 0, 180);
 
-                    g.FillEllipse(scaleFill, sx + 2f, cy + 11f, 9f, 7f);
-                    g.DrawArc(scalePen, sx + 2f, cy + 11f, 9f, 7f, 180, 180);
+                    g.FillEllipse(scaleFill, sx + 2f, cy + 14.5f, 11.5f, 8.5f);
+                    g.DrawArc(scalePen, sx + 2f, cy + 14.5f, 11.5f, 8.5f, 180, 180);
                 }
             }
         }
 
         private static void DrawOwlFeathers(Graphics g, float cx, float cy)
         {
-            using (Pen feather1 = new Pen(Color.FromArgb(115, 186, 154, 114), 1.3f))
-            using (Pen feather2 = new Pen(Color.FromArgb(100, 232, 214, 184), 0.9f))
+            using (Pen feather1 = new Pen(Color.FromArgb(135, 186, 154, 114), 1.6f))
+            using (Pen feather2 = new Pen(Color.FromArgb(115, 236, 218, 188), 1.15f))
             {
-                for (int a = 0; a < 24; a++)
+                feather1.EndCap = LineCap.Round; feather2.EndCap = LineCap.Round;
+                for (int a = 0; a < 28; a++)
                 {
-                    double rad = (a * Math.PI * 2.0) / 24.0;
-                    float x1 = cx + (float)(Math.Cos(rad) * 14.0);
-                    float y1 = cy + (float)(Math.Sin(rad) * 12.5);
-                    float x2 = cx + (float)(Math.Cos(rad) * 23.0);
-                    float y2 = cy + (float)(Math.Sin(rad) * 18.5);
+                    double rad = (a * Math.PI * 2.0) / 28.0;
+                    float x1 = cx + (float)(Math.Cos(rad) * 20.0);
+                    float y1 = cy + (float)(Math.Sin(rad) * 18.0);
+                    float x2 = cx + (float)(Math.Cos(rad) * 32.0);
+                    float y2 = cy + (float)(Math.Sin(rad) * 24.5);
                     g.DrawLine((a % 2 == 0) ? feather1 : feather2, x1, y1, x2, y2);
                 }
             }
         }
 
-        private static void DrawHumanEyelidCrease(Graphics g, float cx, float cy)
+        private static void DrawHumanEyelidCrease(Graphics g, float cx, float cy, float lookY)
         {
-            using (Pen crease = new Pen(Color.FromArgb(85, 200, 175, 165), 1.1f))
+            float lift = -lookY * 1.1f;
+            using (Pen crease = new Pen(Color.FromArgb(110, 185, 155, 145), 1.4f))
             {
-                g.DrawBezier(crease, cx - 22f, cy - 3f, cx - 10f, cy - 16f, cx + 10f, cy - 16f, cx + 22f, cy - 3f);
+                crease.StartCap = LineCap.Round; crease.EndCap = LineCap.Round;
+                g.DrawBezier(crease, cx - 30f, cy - 4f, cx - 14f, cy - 21f + lift, cx + 14f, cy - 21f + lift, cx + 30f, cy - 4f);
             }
         }
 
         private static void DrawMasonicPyramid(Graphics g, float cx, float cy, float pulse)
         {
-            int rayAlpha = (int)(55 + 45 * pulse);
-            using (Pen rayPen = new Pen(Color.FromArgb(rayAlpha, 245, 200, 80), 1.0f))
+            int rayAlpha = (int)(65 + 50 * pulse);
+            using (Pen rayPen = new Pen(Color.FromArgb(rayAlpha, 245, 200, 80), 1.25f))
             {
-                for (int a = 0; a < 16; a++)
+                for (int a = 0; a < 18; a++)
                 {
-                    double rad = (a * Math.PI * 2.0) / 16.0;
-                    float x1 = cx + (float)(Math.Cos(rad) * 14.0);
-                    float y1 = cy + (float)(Math.Sin(rad) * 10.0);
-                    float x2 = cx + (float)(Math.Cos(rad) * 34.0);
-                    float y2 = cy + (float)(Math.Sin(rad) * 18.0);
+                    double rad = (a * Math.PI * 2.0) / 18.0;
+                    float x1 = cx + (float)(Math.Cos(rad) * 19.0);
+                    float y1 = cy + (float)(Math.Sin(rad) * 13.0);
+                    float x2 = cx + (float)(Math.Cos(rad) * 43.0);
+                    float y2 = cy + (float)(Math.Sin(rad) * 23.0);
                     g.DrawLine(rayPen, x1, y1, x2, y2);
                 }
             }
 
             PointF[] tri = new PointF[]
             {
-                new PointF(cx, cy - 16.5f),
-                new PointF(cx - 25f, cy + 15.5f),
-                new PointF(cx + 25f, cy + 15.5f)
+                new PointF(cx, cy - 22.5f),
+                new PointF(cx - 34f, cy + 21.5f),
+                new PointF(cx + 34f, cy + 21.5f)
             };
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(42, 245, 200, 80)))
-            using (Pen border = new Pen(Color.FromArgb(235, 245, 200, 80), 1.5f))
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb(48, 245, 200, 80)))
+            using (Pen border = new Pen(Color.FromArgb(240, 245, 200, 80), 1.9f))
             {
                 g.FillPolygon(fill, tri);
                 g.DrawPolygon(border, tri);
@@ -1416,73 +1695,814 @@ namespace EyeDock
 
         private static void DrawCyberHousing(Graphics g, float cx, float cy, Color accent, float pulse)
         {
-            int alpha = (int)(75 + 55 * pulse);
-            using (Pen trace = new Pen(Color.FromArgb(alpha, accent), 1.0f))
+            int alpha = (int)(95 + 65 * pulse);
+            using (Pen trace = new Pen(Color.FromArgb(alpha, accent), 1.35f))
             {
-                g.DrawLine(trace, cx - 42f, cy, cx - 24f, cy);
-                g.DrawLine(trace, cx + 24f, cy, cx + 42f, cy);
-                g.DrawLine(trace, cx - 36f, cy - 8f, cx - 22f, cy - 8f);
-                g.DrawLine(trace, cx + 22f, cy + 8f, cx + 36f, cy + 8f);
+                g.DrawLine(trace, cx - 45f, cy, cx - 31f, cy);
+                g.DrawLine(trace, cx + 31f, cy, cx + 45f, cy);
+                g.DrawLine(trace, cx - 41f, cy - 10f, cx - 28f, cy - 10f);
+                g.DrawLine(trace, cx + 28f, cy + 10f, cx + 41f, cy + 10f);
             }
         }
+
+        // -- 3D Spherical Sclera, Lacrimal Caruncle (Tear Duct) & Scleral Capillaries --
+
+        private static void DrawSclera(
+            Graphics g, GraphicsPath contour, string shape,
+            float cx, float cy, float w, float h, float ix, float iy, float phase)
+        {
+            Color centerCol = Color.FromArgb(248, 249, 252);
+            Color edgeCol = Color.FromArgb(172, 168, 176);
+
+            if (shape == "real_human")
+            {
+                centerCol = Color.FromArgb(250, 248, 246);
+                edgeCol = Color.FromArgb(176, 152, 150);
+            }
+            else if (shape == "horror")
+            {
+                centerCol = Color.FromArgb(226, 212, 206);
+                edgeCol = Color.FromArgb(108, 18, 26);
+            }
+            else if (shape == "cute")
+            {
+                centerCol = Color.FromArgb(253, 252, 255);
+                edgeCol = Color.FromArgb(208, 198, 220);
+            }
+            else if (shape == "falcon")
+            {
+                centerCol = Color.FromArgb(52, 46, 40);
+                edgeCol = Color.FromArgb(18, 15, 13);
+            }
+            else if (shape == "diamond")
+            {
+                centerCol = Color.FromArgb(242, 249, 255);
+                edgeCol = Color.FromArgb(165, 196, 226);
+            }
+            else if (shape == "cat")
+            {
+                centerCol = Color.FromArgb(238, 244, 228);
+                edgeCol = Color.FromArgb(145, 158, 132);
+            }
+            else if (shape == "wolf")
+            {
+                centerCol = Color.FromArgb(62, 56, 48);
+                edgeCol = Color.FromArgb(20, 18, 18);
+            }
+            else if (shape == "dragon")
+            {
+                centerCol = Color.FromArgb(78, 26, 16);
+                edgeCol = Color.FromArgb(22, 8, 8);
+            }
+            else if (shape == "cyber")
+            {
+                centerCol = Color.FromArgb(18, 34, 48);
+                edgeCol = Color.FromArgb(8, 12, 18);
+            }
+            else if (shape == "galaxy")
+            {
+                centerCol = Color.FromArgb(20, 16, 40);
+                edgeCol = Color.FromArgb(7, 6, 16);
+            }
+            else if (shape == "phoenix")
+            {
+                centerCol = Color.FromArgb(68, 32, 14);
+                edgeCol = Color.FromArgb(24, 10, 6);
+            }
+            else if (shape == "sharingan")
+            {
+                centerCol = Color.FromArgb(244, 242, 246);
+                edgeCol = Color.FromArgb(154, 148, 158);
+            }
+
+            using (PathGradientBrush pgb = new PathGradientBrush(contour))
+            {
+                // Shift 3D eyeball dome light center subtly toward gaze for realistic 3D rotation
+                pgb.CenterPoint = new PointF(cx * 0.65f + ix * 0.35f, cy - h * 0.08f);
+                pgb.CenterColor = centerCol;
+                pgb.SurroundColors = new Color[] { edgeCol };
+                g.FillPath(pgb, contour);
+            }
+
+            Region oldClip = g.Clip;
+            g.SetClip(contour, CombineMode.Intersect);
+
+            // Scleral Capillaries: ultra-subtle healthy micro-vessels for Real Human, intense jagged blood veins for Horror!
+            if (shape == "horror")
+            {
+                DrawScleralCapillaries(g, cx, cy, w, h, ix, Color.FromArgb(190, 168, 14, 26), Color.FromArgb(135, 96, 6, 14), 1.05f, 7);
+            }
+            else if (shape == "real_human")
+            {
+                DrawScleralCapillaries(g, cx, cy, w, h, ix, Color.FromArgb(30, 195, 78, 86), Color.FromArgb(18, 175, 68, 76), 0.55f, 3);
+            }
+
+            // Realistic Anatomical Inner Tear Duct (Lacrimal Caruncle + Plica Semilunaris + Wet Glint)
+            if (shape == "real_human" || shape == "human" || shape == "horror" || shape == "cute" || shape == "cat" || shape == "sharingan")
+            {
+                float leftCorner = cx - w / 2f;
+                Color plicaCol = shape == "horror" ? Color.FromArgb(165, 140, 28, 36) : Color.FromArgb(115, 212, 132, 136);
+                Color caruncleCol = shape == "horror" ? Color.FromArgb(215, 118, 18, 26) : Color.FromArgb(195, 216, 118, 124);
+
+                using (SolidBrush plicaBr = new SolidBrush(plicaCol))
+                using (SolidBrush carBr = new SolidBrush(caruncleCol))
+                using (SolidBrush wetDot = new SolidBrush(Color.FromArgb(210, 255, 248, 248)))
+                {
+                    g.FillEllipse(plicaBr, leftCorner + 1.0f, cy - 4.2f, 8.6f, 8.4f);
+                    g.FillEllipse(carBr, leftCorner + 0.4f, cy - 3.0f, 6.2f, 6.0f);
+                    g.FillEllipse(wetDot, leftCorner + 2.8f, cy - 1.4f, 1.8f, 1.4f);
+                }
+
+                // Soft warm fleshy outer canthus corner tint on real human
+                if (shape == "real_human")
+                {
+                    using (SolidBrush outerCanthus = new SolidBrush(Color.FromArgb(95, 196, 124, 126)))
+                    {
+                        g.FillEllipse(outerCanthus, cx + w / 2f - 5.5f, cy - 2.6f, 5.5f, 5.2f);
+                    }
+                }
+            }
+
+            g.Clip = oldClip;
+        }
+
+        private static void DrawScleralCapillaries(
+            Graphics g, float cx, float cy, float w, float h, float ix,
+            Color mainVein, Color subVein, float width, int branchesPerSide)
+        {
+            float hw = w / 2f;
+            using (Pen mainPen = new Pen(mainVein, width))
+            using (Pen subPen = new Pen(subVein, width * 0.68f))
+            {
+                mainPen.StartCap = LineCap.Round; mainPen.EndCap = LineCap.Round;
+                subPen.StartCap = LineCap.Round; subPen.EndCap = LineCap.Round;
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float startX = cx + side * (hw - 2f);
+                    for (int b = 0; b < branchesPerSide; b++)
+                    {
+                        float norm = (branchesPerSide <= 1) ? 0f : ((b / (float)(branchesPerSide - 1)) - 0.5f) * 2f;
+                        float startY = cy + norm * (h * 0.36f);
+                        float reach = hw * (0.48f + (b % 3) * 0.08f);
+                        float endX = startX - side * reach;
+                        float jag1 = ((b % 2 == 0) ? 2.6f : -2.6f);
+                        float endY = cy + norm * (h * 0.18f) + jag1 * 0.5f;
+
+                        float mx1 = startX - side * (reach * 0.35f);
+                        float my1 = startY + jag1;
+                        float mx2 = startX - side * (reach * 0.72f);
+                        float my2 = endY - jag1 * 0.7f;
+
+                        g.DrawBezier(mainPen, startX, startY, mx1, my1, mx2, my2, endX, endY);
+                        // Forked capillary twig
+                        g.DrawLine(subPen, mx2, my2, endX - side * 2.5f, endY + jag1 * 1.35f);
+                    }
+                }
+            }
+        }
+
+        // -- Macro Photorealistic & Fantasy Multi-Layered Iris Engine --
+
+        private static void DrawDetailedIris(
+            Graphics g, string shape, float ix, float iy, float r, Color irisColor, bool hovered, float phase)
+        {
+            // 1. Horror Possessed Blood-Fractured Iris
+            if (shape == "horror")
+            {
+                DrawHorrorIris(g, ix, iy, r, irisColor, phase);
+                return;
+            }
+
+            // 2. Cute Kawaii Jewel Crescent Iris
+            if (shape == "cute")
+            {
+                DrawCuteKawaiiIris(g, ix, iy, r, irisColor, hovered, phase);
+                return;
+            }
+
+            // 3. Cut-Diamond Prismatic Crystal Iris
+            if (shape == "diamond")
+            {
+                DrawDiamondCrystalIris(g, ix, iy, r, irisColor, hovered, phase);
+                return;
+            }
+
+            // 4. Sharingan Rotating 3-Tomoe Iris
+            if (shape == "sharingan")
+            {
+                DrawSharinganIris(g, ix, iy, r, irisColor, phase);
+                return;
+            }
+
+            // 5. Cosmic Galaxy Swirling Nebula Iris
+            if (shape == "galaxy")
+            {
+                DrawGalaxyIris(g, ix, iy, r, irisColor, phase);
+                return;
+            }
+
+            // 6. Photorealistic Anatomical Stroma Iris (real_human, falcon, cat, human, wolf, dragon, owl, phoenix, cyber, masonic)
+            using (GraphicsPath ip = new GraphicsPath())
+            {
+                ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
+                using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                {
+                    pgb.CenterColor = shape == "phoenix"
+                        ? Color.FromArgb(255, 255, 240, 140)
+                        : ControlPaint.Light(irisColor, 0.32f);
+                    pgb.SurroundColors = new Color[]
+                    {
+                        shape == "phoenix" ? irisColor : ControlPaint.Dark(irisColor, 0.56f)
+                    };
+                    g.FillPath(pgb, ip);
+                }
+            }
+
+            // Lower Caustic Light Crescent (bounced light pooled in lower half of real irises!)
+            if (shape == "real_human" || shape == "human" || shape == "falcon" || shape == "cat" || shape == "owl")
+            {
+                using (GraphicsPath causticPath = new GraphicsPath())
+                {
+                    causticPath.AddEllipse(ix - r * 0.78f, iy - r * 0.15f, r * 1.56f, r * 1.05f);
+                    using (PathGradientBrush cBr = new PathGradientBrush(causticPath))
+                    {
+                        Color bright = ControlPaint.Light(irisColor, 0.62f);
+                        cBr.CenterColor = Color.FromArgb(95, bright.R, bright.G, bright.B);
+                        cBr.SurroundColors = new Color[] { Color.FromArgb(0, bright.R, bright.G, bright.B) };
+                        g.FillPath(cBr, causticPath);
+                    }
+                }
+            }
+
+            // Wavy Organic Bezier Stromal Fibers (72 strands on real_human & falcon!)
+            int spokes = (shape == "real_human" || shape == "falcon") ? 72 : (shape == "cyber" ? 16 : 44);
+            Color lightStrand = ControlPaint.Light(irisColor, 0.72f);
+            Color darkCrypt = ControlPaint.Dark(irisColor, 0.68f);
+
+            using (Pen fiberLight = new Pen(Color.FromArgb(shape == "phoenix" ? 145 : 92, lightStrand.R, lightStrand.G, lightStrand.B), 0.75f))
+            using (Pen fiberCream = new Pen(Color.FromArgb(64, 255, 248, 228), 0.62f))
+            using (Pen fiberDark = new Pen(Color.FromArgb(98, darkCrypt.R, darkCrypt.G, darkCrypt.B), 0.85f))
+            {
+                for (int i = 0; i < spokes; i++)
+                {
+                    double baseAng = (i * Math.PI * 2.0) / spokes + ((shape == "cyber" || shape == "phoenix") ? phase * 0.35 : 0.0);
+                    double wave = (shape == "cyber") ? 0.0 : (Math.Sin(i * 2.7) * 0.055);
+                    float r1 = r * (0.24f + (float)((i % 3) * 0.03));
+                    float r2 = r * 0.94f;
+                    float rm1 = r * 0.48f;
+                    float rm2 = r * 0.74f;
+
+                    float x1 = ix + (float)(Math.Cos(baseAng) * r1);
+                    float y1 = iy + (float)(Math.Sin(baseAng) * r1);
+                    float cx1 = ix + (float)(Math.Cos(baseAng + wave) * rm1);
+                    float cy1 = iy + (float)(Math.Sin(baseAng + wave) * rm1);
+                    float cx2 = ix + (float)(Math.Cos(baseAng - wave) * rm2);
+                    float cy2 = iy + (float)(Math.Sin(baseAng - wave) * rm2);
+                    float x2 = ix + (float)(Math.Cos(baseAng) * r2);
+                    float y2 = iy + (float)(Math.Sin(baseAng) * r2);
+
+                    Pen p = (i % 3 == 0) ? fiberDark : ((i % 2 == 0) ? fiberLight : fiberCream);
+                    g.DrawBezier(p, x1, y1, cx1, cy1, cx2, cy2, x2, y2);
+                }
+            }
+
+            // Fuchs' Iris Crypts & Organic Wavy Central Heterochromia Collarette for Photorealistic Human & Falcon!
+            if (shape == "real_human" || shape == "falcon" || shape == "human" || shape == "cat" || shape == "wolf")
+            {
+                // Central golden-hazel pigment glow around pupil
+                using (GraphicsPath heteroPath = new GraphicsPath())
+                {
+                    float hr = r * 0.56f;
+                    heteroPath.AddEllipse(ix - hr, iy - hr, hr * 2f, hr * 2f);
+                    using (PathGradientBrush hBr = new PathGradientBrush(heteroPath))
+                    {
+                        Color warmHazel = shape == "falcon" ? Color.FromArgb(145, 235, 165, 45) : Color.FromArgb(120, 212, 154, 72);
+                        hBr.CenterColor = warmHazel;
+                        hBr.SurroundColors = new Color[] { Color.FromArgb(0, warmHazel.R, warmHazel.G, warmHazel.B) };
+                        g.FillPath(hBr, heteroPath);
+                    }
+                }
+
+                // Organic zigzag collarette ring
+                int zigCount = 28;
+                PointF[] colPts = new PointF[zigCount];
+                for (int z = 0; z < zigCount; z++)
+                {
+                    double za = (z * Math.PI * 2.0) / zigCount;
+                    float zr = r * ((z % 2 == 0) ? 0.44f : 0.52f);
+                    colPts[z] = new PointF(ix + (float)(Math.Cos(za) * zr), iy + (float)(Math.Sin(za) * zr));
+                }
+                using (Pen colPen = new Pen(Color.FromArgb(95, 255, 224, 152), 0.9f))
+                {
+                    g.DrawPolygon(colPen, colPts);
+                }
+            }
+
+            // Multi-Ring Feathered Dark Limbal Ring (authentic soft transition at iris edge!)
+            using (Pen lim1 = new Pen(Color.FromArgb(95, 8, 10, 16), 3.0f))
+            using (Pen lim2 = new Pen(Color.FromArgb(185, 6, 8, 12), 1.6f))
+            {
+                g.DrawEllipse(lim1, ix - r + 0.6f, iy - r + 0.6f, (r - 0.6f) * 2f, (r - 0.6f) * 2f);
+                g.DrawEllipse(lim2, ix - r, iy - r, r * 2f, r * 2f);
+            }
+
+            // Species-Specific Pupil with Dynamic Hover Dilation
+            if (shape == "cat" || shape == "dragon" || shape == "phoenix")
+            {
+                float slitW = shape == "dragon" ? 3.8f : (shape == "phoenix" ? 4.4f : (hovered ? 6.2f : 3.6f));
+                float slitH = r * 1.80f;
+                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(5, 5, 9)))
+                {
+                    g.FillEllipse(pBr, ix - slitW / 2f, iy - slitH / 2f, slitW, slitH);
+                }
+                if (shape == "dragon" || shape == "phoenix")
+                {
+                    using (Pen emberPen = new Pen(Color.FromArgb(205, 255, 220, 95), 1.1f))
+                    {
+                        g.DrawEllipse(emberPen, ix - slitW / 2f, iy - slitH / 2f, slitW, slitH);
+                    }
+                }
+            }
+            else if (shape == "cyber")
+            {
+                using (Pen hud = new Pen(Color.FromArgb(220, Color.White), 1.1f))
+                {
+                    g.DrawEllipse(hud, ix - r * 0.65f, iy - r * 0.65f, r * 1.3f, r * 1.3f);
+                    g.DrawLine(hud, ix - r, iy, ix - 4.5f, iy);
+                    g.DrawLine(hud, ix + 4.5f, iy, ix + r, iy);
+                }
+                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(5, 10, 18)))
+                {
+                    g.FillEllipse(pBr, ix - 4.2f, iy - 4.2f, 8.4f, 8.4f);
+                }
+            }
+            else
+            {
+                float pr = shape == "owl" ? (r * 0.52f)
+                    : (shape == "falcon" ? (r * 0.44f)
+                    : (shape == "masonic" ? (r * 0.36f)
+                    : (r * (hovered ? 0.41f : 0.35f))));
+
+                // Subtle warm pupil sphincter rim + deep velvet black pupil core
+                using (Pen sphincter = new Pen(Color.FromArgb(120, 38, 22, 14), 1.1f))
+                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(5, 5, 8)))
+                {
+                    g.FillEllipse(pBr, ix - pr, iy - pr, pr * 2f, pr * 2f);
+                    g.DrawEllipse(sphincter, ix - pr, iy - pr, pr * 2f, pr * 2f);
+                }
+            }
+        }
+
+        private static void DrawHorrorIris(Graphics g, float ix, float iy, float r, Color irisColor, float phase)
+        {
+            float pulse = (float)(0.5 + 0.5 * Math.Sin(phase * 3.0));
+            Color bloodCore = Color.FromArgb(255, Math.Max((int)irisColor.R, 210), Math.Min((int)irisColor.G, 38), Math.Min((int)irisColor.B, 42));
+
+            using (GraphicsPath ip = new GraphicsPath())
+            {
+                ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
+                using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                {
+                    pgb.CenterColor = bloodCore;
+                    pgb.SurroundColors = new Color[] { Color.FromArgb(255, 18, 4, 8) };
+                    g.FillPath(pgb, ip);
+                }
+            }
+
+            // Jagged radial nerve cracks & glowing fractured blood ring
+            using (Pen crackLight = new Pen(Color.FromArgb(190, 255, 95, 70), 0.9f))
+            using (Pen crackDark = new Pen(Color.FromArgb(210, 10, 2, 4), 1.1f))
+            {
+                for (int i = 0; i < 36; i++)
+                {
+                    double a = (i * Math.PI * 2.0) / 36.0;
+                    double kink = Math.Sin(i * 4.1 + phase * 2.0) * 0.11;
+                    float x1 = ix + (float)(Math.Cos(a) * r * 0.22f);
+                    float y1 = iy + (float)(Math.Sin(a) * r * 0.22f);
+                    float xm = ix + (float)(Math.Cos(a + kink) * r * 0.58f);
+                    float ym = iy + (float)(Math.Sin(a + kink) * r * 0.58f);
+                    float x2 = ix + (float)(Math.Cos(a) * r * 0.95f);
+                    float y2 = iy + (float)(Math.Sin(a) * r * 0.95f);
+                    Pen p = (i % 2 == 0) ? crackLight : crackDark;
+                    g.DrawLines(p, new PointF[] { new PointF(x1, y1), new PointF(xm, ym), new PointF(x2, y2) });
+                }
+            }
+
+            float ringR = r * (0.50f + pulse * 0.04f);
+            using (Pen eerieRing = new Pen(Color.FromArgb(210, 255, 150, 110), 1.2f))
+            using (Pen darkLimbal = new Pen(Color.FromArgb(245, 8, 2, 4), 2.4f))
+            {
+                g.DrawEllipse(eerieRing, ix - ringR, iy - ringR, ringR * 2f, ringR * 2f);
+                g.DrawEllipse(darkLimbal, ix - r, iy - r, r * 2f, r * 2f);
+            }
+
+            // Constricted abyssal vertical-slit / void pupil + pinpoint demonic red glint inside!
+            float pw = 3.6f;
+            float ph = r * 1.48f;
+            using (SolidBrush voidPupil = new SolidBrush(Color.FromArgb(3, 2, 4)))
+            using (SolidBrush redPin = new SolidBrush(Color.FromArgb(235, 255, 60, 60)))
+            {
+                g.FillEllipse(voidPupil, ix - pw, iy - pw, pw * 2f, pw * 2f);
+                g.FillEllipse(voidPupil, ix - pw * 0.52f, iy - ph / 2f, pw * 1.04f, ph);
+                g.FillEllipse(redPin, ix - 0.9f, iy - 0.9f, 1.8f, 1.8f);
+            }
+        }
+
+        private static void DrawCuteKawaiiIris(Graphics g, float ix, float iy, float r, Color irisColor, bool hovered, float phase)
+        {
+            // Velvety deep jewel dome top -> luminous glowing pastel crystal crescent bottom
+            Color topDeep = ControlPaint.Dark(irisColor, 0.42f);
+            Color botGlow = ControlPaint.Light(irisColor, 0.65f);
+
+            using (LinearGradientBrush baseGrad = new LinearGradientBrush(
+                new PointF(ix, iy - r - 1f),
+                new PointF(ix, iy + r + 1f),
+                topDeep,
+                botGlow))
+            {
+                g.FillEllipse(baseGrad, ix - r, iy - r, r * 2f, r * 2f);
+            }
+
+            // Luminous lower U-crescent jewel bounce
+            using (GraphicsPath crescent = new GraphicsPath())
+            {
+                crescent.AddEllipse(ix - r * 0.78f, iy - r * 0.05f, r * 1.56f, r * 0.92f);
+                using (PathGradientBrush pgb = new PathGradientBrush(crescent))
+                {
+                    pgb.CenterColor = Color.FromArgb(175, 255, 250, 255);
+                    pgb.SurroundColors = new Color[] { Color.FromArgb(0, botGlow.R, botGlow.G, botGlow.B) };
+                    g.FillPath(pgb, crescent);
+                }
+            }
+
+            // Delicate lacy radial shimmer rays in lower iris
+            using (Pen shimmerPen = new Pen(Color.FromArgb(115, 255, 255, 255), 1.0f))
+            {
+                shimmerPen.StartCap = LineCap.Round; shimmerPen.EndCap = LineCap.Round;
+                for (int i = 0; i < 18; i++)
+                {
+                    double a = (i * Math.PI * 2.0) / 18.0;
+                    float x1 = ix + (float)(Math.Cos(a) * r * 0.44f);
+                    float y1 = iy + (float)(Math.Sin(a) * r * 0.44f);
+                    float x2 = ix + (float)(Math.Cos(a) * r * 0.84f);
+                    float y2 = iy + (float)(Math.Sin(a) * r * 0.84f);
+                    g.DrawLine(shimmerPen, x1, y1, x2, y2);
+                }
+            }
+
+            // Large soft velvet kawaii pupil (tinted deep berry-indigo rather than harsh black)
+            float pr = r * (hovered ? 0.48f : 0.44f);
+            Color velvetPupil = Color.FromArgb(245,
+                Math.Max(14, topDeep.R / 3),
+                Math.Max(10, topDeep.G / 3),
+                Math.Max(26, topDeep.B / 2));
+            using (SolidBrush pBr = new SolidBrush(velvetPupil))
+            using (Pen rimPen = new Pen(Color.FromArgb(165, 255, 225, 245), 1.15f))
+            using (Pen outerLim = new Pen(Color.FromArgb(210, topDeep.R / 2, topDeep.G / 2, topDeep.B / 2), 2.0f))
+            {
+                g.FillEllipse(pBr, ix - pr, iy - pr, pr * 2f, pr * 2f);
+                g.DrawArc(rimPen, ix - pr, iy - pr, pr * 2f, pr * 2f, 15f, 150f);
+                g.DrawEllipse(outerLim, ix - r, iy - r, r * 2f, r * 2f);
+            }
+        }
+
+        private static void DrawDiamondCrystalIris(Graphics g, float ix, float iy, float r, Color irisColor, bool hovered, float phase)
+        {
+            // Prismatic 16-facet cut gemstone iris
+            int facets = 16;
+            Color iceWhite = Color.FromArgb(245, 240, 250, 255);
+            Color prismCyan = Color.FromArgb(225, 110, 230, 255);
+            Color prismViolet = Color.FromArgb(215, 195, 140, 255);
+
+            for (int f = 0; f < facets; f++)
+            {
+                double a1 = (f * Math.PI * 2.0) / facets + phase * 0.12;
+                double a2 = ((f + 1) * Math.PI * 2.0) / facets + phase * 0.12;
+                PointF pCenter = new PointF(ix, iy);
+                PointF p1 = new PointF(ix + (float)(Math.Cos(a1) * r), iy + (float)(Math.Sin(a1) * r));
+                PointF p2 = new PointF(ix + (float)(Math.Cos(a2) * r), iy + (float)(Math.Sin(a2) * r));
+
+                Color fc;
+                int mod = f % 4;
+                if (mod == 0) fc = ControlPaint.Light(irisColor, 0.45f);
+                else if (mod == 1) fc = prismCyan;
+                else if (mod == 2) fc = ControlPaint.Dark(irisColor, 0.18f);
+                else fc = prismViolet;
+
+                using (SolidBrush fb = new SolidBrush(fc))
+                using (Pen edge = new Pen(Color.FromArgb(135, 255, 255, 255), 0.8f))
+                {
+                    PointF[] tri = new PointF[] { pCenter, p1, p2 };
+                    g.FillPolygon(fb, tri);
+                    g.DrawPolygon(edge, tri);
+                }
+            }
+
+            // Inner octagonal table facet & 4-point star-cut diamond pupil
+            PointF[] oct = new PointF[8];
+            for (int k = 0; k < 8; k++)
+            {
+                double ak = (k * Math.PI * 2.0) / 8.0 - phase * 0.12;
+                oct[k] = new PointF(ix + (float)(Math.Cos(ak) * r * 0.58f), iy + (float)(Math.Sin(ak) * r * 0.58f));
+            }
+            using (Pen octPen = new Pen(iceWhite, 1.15f))
+            using (Pen limbal = new Pen(Color.FromArgb(210, ControlPaint.Dark(irisColor, 0.45f)), 1.9f))
+            {
+                g.DrawPolygon(octPen, oct);
+                g.DrawEllipse(limbal, ix - r, iy - r, r * 2f, r * 2f);
+            }
+
+            DrawFourPointStar(g, ix, iy, r * (hovered ? 0.44f : 0.38f), Color.FromArgb(245, 12, 18, 34));
+            DrawFourPointStar(g, ix, iy, r * 0.18f, Color.FromArgb(220, 235, 250, 255));
+        }
+
+        private static void DrawSharinganIris(Graphics g, float ix, float iy, float r, Color irisColor, float phase)
+        {
+            using (GraphicsPath ip = new GraphicsPath())
+            {
+                ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
+                using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                {
+                    pgb.CenterColor = ControlPaint.Light(irisColor, 0.22f);
+                    pgb.SurroundColors = new Color[] { ControlPaint.Dark(irisColor, 0.55f) };
+                    g.FillPath(pgb, ip);
+                }
+            }
+
+            float orbitR = r * 0.58f;
+            using (Pen orbitPen = new Pen(Color.FromArgb(195, 12, 8, 12), 1.15f))
+            using (Pen limbalPen = new Pen(Color.FromArgb(235, 8, 6, 10), 2.1f))
+            {
+                g.DrawEllipse(orbitPen, ix - orbitR, iy - orbitR, orbitR * 2f, orbitR * 2f);
+                g.DrawEllipse(limbalPen, ix - r, iy - r, r * 2f, r * 2f);
+            }
+
+            using (SolidBrush tomoeBr = new SolidBrush(Color.FromArgb(245, 10, 8, 12)))
+            using (Pen tailPen = new Pen(Color.FromArgb(245, 10, 8, 12), 1.75f))
+            {
+                tailPen.EndCap = LineCap.Round;
+                for (int t = 0; t < 3; t++)
+                {
+                    double a = phase * 0.85 + (t * Math.PI * 2.0 / 3.0);
+                    float tx = ix + (float)(Math.Cos(a) * orbitR);
+                    float ty = iy + (float)(Math.Sin(a) * orbitR);
+                    g.FillEllipse(tomoeBr, tx - 2.3f, ty - 2.3f, 4.6f, 4.6f);
+
+                    float tailX = ix + (float)(Math.Cos(a - 0.44) * (orbitR * 1.15f));
+                    float tailY = iy + (float)(Math.Sin(a - 0.44) * (orbitR * 1.15f));
+                    g.DrawLine(tailPen, tx, ty, tailX, tailY);
+                }
+            }
+
+            using (SolidBrush coreBr = new SolidBrush(Color.FromArgb(10, 8, 12)))
+            {
+                g.FillEllipse(coreBr, ix - 3.2f, iy - 3.2f, 6.4f, 6.4f);
+            }
+        }
+
+        private static void DrawGalaxyIris(Graphics g, float ix, float iy, float r, Color irisColor, float phase)
+        {
+            using (GraphicsPath ip = new GraphicsPath())
+            {
+                ip.AddEllipse(ix - r, iy - r, r * 2f, r * 2f);
+                using (PathGradientBrush pgb = new PathGradientBrush(ip))
+                {
+                    pgb.CenterColor = Color.FromArgb(255, Math.Min(255, irisColor.R + 65), Math.Min(255, irisColor.G + 45), 255);
+                    pgb.SurroundColors = new Color[] { Color.FromArgb(255, 18, 12, 44) };
+                    g.FillPath(pgb, ip);
+                }
+            }
+
+            using (Pen armPen = new Pen(Color.FromArgb(160, irisColor), 1.6f))
+            using (SolidBrush starBr = new SolidBrush(Color.FromArgb(235, 255, 255, 255)))
+            {
+                for (int s = 0; s < 4; s++)
+                {
+                    float startDeg = (float)((phase * 38.0) + s * 90.0);
+                    g.DrawArc(armPen, ix - r * 0.72f, iy - r * 0.72f, r * 1.44f, r * 1.44f, startDeg, 60f);
+
+                    double sa = phase * 0.6 + s * 1.57;
+                    float sx = ix + (float)(Math.Cos(sa) * r * 0.56f);
+                    float sy = iy + (float)(Math.Sin(sa) * r * 0.56f);
+                    g.FillEllipse(starBr, sx - 1.3f, sy - 1.3f, 2.6f, 2.6f);
+                }
+            }
+
+            using (Pen limbal = new Pen(Color.FromArgb(200, irisColor), 1.6f))
+            using (SolidBrush blackHole = new SolidBrush(Color.FromArgb(6, 5, 14)))
+            {
+                g.DrawEllipse(limbal, ix - r, iy - r, r * 2f, r * 2f);
+                g.FillEllipse(blackHole, ix - 4.4f, iy - 4.4f, 8.8f, 8.8f);
+            }
+        }
+
+        // -- Realistic Studio Window-Pane Corneal Catchlights & Kawaii Sparkles --
+
+        private static void DrawCornealCatchlights(
+            Graphics g, string shape, float ix, float iy, float irisR,
+            float cx, float cy, float eyeW, float curH, float phase)
+        {
+            if (shape == "cute")
+            {
+                // Giant glossy kawaii studio catchlight + twinkling star + tiny pastel heart bubble
+                using (SolidBrush bigGlint = new SolidBrush(Color.FromArgb(250, 255, 255, 255)))
+                using (SolidBrush subGlint = new SolidBrush(Color.FromArgb(205, 255, 255, 255)))
+                using (SolidBrush pinkHeart = new SolidBrush(Color.FromArgb(220, 255, 185, 218)))
+                {
+                    g.FillEllipse(bigGlint, ix - irisR * 0.54f, iy - irisR * 0.56f, 6.8f, 5.4f);
+                    g.FillEllipse(subGlint, ix + irisR * 0.26f, iy + irisR * 0.24f, 3.5f, 3.1f);
+                    // Tiny cute heart glint at bottom-left of iris
+                    float hx = ix - irisR * 0.34f;
+                    float hy = iy + irisR * 0.32f;
+                    g.FillEllipse(pinkHeart, hx - 1.7f, hy - 1.2f, 2.0f, 2.0f);
+                    g.FillEllipse(pinkHeart, hx - 0.3f, hy - 1.2f, 2.0f, 2.0f);
+                    g.FillPolygon(pinkHeart, new PointF[]
+                    {
+                        new PointF(hx - 1.7f, hy + 0.1f),
+                        new PointF(hx + 1.7f, hy + 0.1f),
+                        new PointF(hx, hy + 2.2f)
+                    });
+                }
+                DrawFourPointStar(g, ix + irisR * 0.38f, iy - irisR * 0.36f, 3.2f, Color.FromArgb(245, 255, 255, 255));
+                return;
+            }
+
+            if (shape == "horror")
+            {
+                // Cold sharp sliver reflection on bloodshot cornea
+                using (SolidBrush coldSliver = new SolidBrush(Color.FromArgb(205, 240, 245, 255)))
+                {
+                    g.FillEllipse(coldSliver, ix + irisR * 0.24f, iy - irisR * 0.52f, 3.4f, 1.9f);
+                }
+                return;
+            }
+
+            // Photorealistic Curved Studio Window-Pane Catchlight (2x2 split mullion reflection!)
+            float wx = ix + irisR * 0.16f;
+            float wy = iy - irisR * 0.54f;
+            using (SolidBrush pane1 = new SolidBrush(Color.FromArgb(242, 255, 255, 255)))
+            using (SolidBrush pane2 = new SolidBrush(Color.FromArgb(195, 245, 250, 255)))
+            using (SolidBrush bounce = new SolidBrush(Color.FromArgb(135, 255, 255, 255)))
+            {
+                g.FillEllipse(pane1, wx, wy, 3.4f, 2.7f);
+                g.FillEllipse(pane1, wx + 3.9f, wy + 0.5f, 2.5f, 2.4f);
+                g.FillEllipse(pane2, wx + 0.3f, wy + 3.2f, 3.1f, 1.8f);
+                g.FillEllipse(pane2, wx + 3.9f, wy + 3.3f, 2.2f, 1.6f);
+
+                // Soft lower-left wet tear-film bounce glint
+                g.FillEllipse(bounce, ix - irisR * 0.46f, iy + irisR * 0.30f, 2.7f, 2.1f);
+            }
+        }
+
+        private static void DrawFourPointStar(Graphics g, float x, float y, float r, Color col)
+        {
+            float inner = r * 0.26f;
+            PointF[] pts = new PointF[]
+            {
+                new PointF(x, y - r),
+                new PointF(x + inner, y - inner),
+                new PointF(x + r, y),
+                new PointF(x + inner, y + inner),
+                new PointF(x, y + r),
+                new PointF(x - inner, y + inner),
+                new PointF(x - r, y),
+                new PointF(x - inner, y - inner)
+            };
+            using (SolidBrush br = new SolidBrush(col))
+            {
+                g.FillPolygon(br, pts);
+            }
+        }
+
+        // -- Eyelid Rim, Wet Waterline Meniscus, Falcon Golden Cere & Tapered 3D Eyelashes --
 
         private static void DrawEyelidAndLashes(
             Graphics g, GraphicsPath contour, string shape,
             float cx, float cy, float w, float curH, float blink, Color accent)
         {
-            Color rimColor = Color.FromArgb(20, 20, 26);
-            float rimWidth = 2.0f;
+            // Wet lower waterline tear-meniscus highlight
+            using (Pen water = new Pen(Color.FromArgb(shape == "cute" ? 135 : 95, 250, 248, 255), 1.25f))
+            {
+                g.DrawArc(water, cx - w * 0.43f, cy - curH * 0.46f, w * 0.86f, curH * 0.92f, 15, 150);
+            }
 
-            if (shape == "masonic") { rimColor = Color.FromArgb(245, 200, 80); rimWidth = 1.5f; }
-            else if (shape == "cyber" || shape == "galaxy") { rimColor = accent; rimWidth = 1.6f; }
-            else if (shape == "phoenix") { rimColor = Color.FromArgb(245, 190, 75); rimWidth = 1.8f; }
-            else if (shape == "human" || shape == "sharingan") { rimColor = Color.FromArgb(215, 20, 18, 24); rimWidth = 2.1f; }
-            else if (shape == "cat") { rimColor = Color.FromArgb(235, 12, 12, 16); rimWidth = 2.3f; }
+            // Authentic Organic Golden-Yellow Avian Eyelid Skin Ring (Cere) for Royal Falcon!
+            if (shape == "falcon")
+            {
+                using (Pen cereShadow = new Pen(Color.FromArgb(225, 44, 32, 18), 4.0f))
+                using (Pen cereBase = new Pen(Color.FromArgb(235, 204, 152, 38), 2.4f))
+                using (Pen cereBeads = new Pen(Color.FromArgb(220, 248, 208, 86), 1.5f))
+                {
+                    cereBeads.DashStyle = DashStyle.Dot;
+                    cereBeads.DashCap = DashCap.Round;
+                    g.DrawPath(cereShadow, contour);
+                    g.DrawPath(cereBase, contour);
+                    g.DrawPath(cereBeads, contour);
+                }
+                return;
+            }
 
+            Color rimColor = Color.FromArgb(22, 20, 26);
+            float rimWidth = 2.2f;
+
+            if (shape == "masonic") { rimColor = Color.FromArgb(245, 200, 80); rimWidth = 1.8f; }
+            else if (shape == "cyber" || shape == "galaxy") { rimColor = accent; rimWidth = 1.9f; }
+            else if (shape == "diamond") { rimColor = Color.FromArgb(235, 225, 242, 255); rimWidth = 2.0f; }
+            else if (shape == "phoenix") { rimColor = Color.FromArgb(245, 190, 75); rimWidth = 2.1f; }
+            else if (shape == "horror") { rimColor = Color.FromArgb(240, 32, 8, 14); rimWidth = 2.6f; }
+            else if (shape == "cute") { rimColor = Color.FromArgb(240, 38, 22, 36); rimWidth = 2.8f; }
+            else if (shape == "real_human") { rimColor = Color.FromArgb(230, 28, 20, 22); rimWidth = 2.3f; }
+            else if (shape == "cat") { rimColor = Color.FromArgb(240, 12, 12, 16); rimWidth = 2.6f; }
+
+            // Soft upper lash-line tightline shadow + crisp rim
+            using (Pen softRim = new Pen(Color.FromArgb(75, rimColor), rimWidth + 1.8f))
             using (Pen rim = new Pen(rimColor, rimWidth))
             {
+                g.DrawPath(softRim, contour);
                 g.DrawPath(rim, contour);
             }
 
-            using (Pen water = new Pen(Color.FromArgb(75, 240, 240, 248), 0.9f))
+            // Tapered 3D Multi-Layered Eyelashes (Thick root -> Razor-fine curved tip!)
+            bool hasUpperLashes = (shape == "real_human" || shape == "human" || shape == "cute" || shape == "cat" || shape == "diamond");
+            if (hasUpperLashes && blink < 0.78f)
             {
-                g.DrawArc(water, cx - w * 0.42f, cy - curH * 0.45f, w * 0.84f, curH * 0.9f, 15, 150);
-            }
-
-            if ((shape == "human" || shape == "cat") && blink < 0.75f)
-            {
-                int lashCount = (shape == "human") ? 9 : 7;
                 float hw = w / 2f;
                 float hh = curH / 2f;
+                int lashCount = shape == "real_human" ? 15 : (shape == "cute" ? 11 : (shape == "diamond" ? 11 : 9));
+                Color lashCol = shape == "diamond"
+                    ? Color.FromArgb(235, 232, 246, 255)
+                    : Color.FromArgb(235, 18, 14, 20);
 
-                using (Pen lashPen = new Pen(Color.FromArgb(225, 18, 18, 24), shape == "human" ? 1.25f : 1.15f))
+                using (SolidBrush lashBrush = new SolidBrush(lashCol))
                 {
-                    lashPen.EndCap = LineCap.Round;
                     for (int i = 0; i < lashCount; i++)
                     {
-                        float t = (i + 0.5f) / lashCount;
-                        float lx = cx - hw * 0.82f + t * (w * 0.82f);
+                        float t = (i + 0.5f) / lashCount; // 0..1 from inner to outer corner
+                        float lx = cx - hw * 0.80f + t * (w * 0.84f);
                         float arch = (float)Math.Sin(t * Math.PI);
-                        float ly = cy - hh * arch * 0.95f;
-                        float fan = (t - 0.42f) * 8.5f;
-                        float len = (shape == "human" ? 4.8f : 4.2f) + arch * 2.2f;
+                        float ly = cy - hh * arch * (shape == "cute" ? 0.96f : 1.02f);
 
-                        g.DrawBezier(lashPen,
-                            lx, ly,
-                            lx + fan * 0.4f, ly - len * 0.6f,
-                            lx + fan * 0.85f, ly - len * 0.95f,
-                            lx + fan, ly - len);
+                        // Natural outward sweep + organic pairing clumping
+                        float pairNudge = ((i % 2 == 0) ? 0.7f : -0.5f);
+                        float fan = (t - 0.36f) * (shape == "cute" ? 13.5f : 12.0f) + pairNudge;
+                        float baseLen = shape == "cute" ? 7.2f : (shape == "real_human" ? 6.4f : 5.6f);
+                        float len = baseLen + arch * 3.2f + (t > 0.65f ? 1.6f : 0f);
+                        float rootHalfW = shape == "cute" ? 1.15f : 0.82f;
+
+                        DrawTaperedLash(g, lashBrush, lx, ly, fan, -len, rootHalfW);
                     }
                 }
 
-                if (shape == "cat")
+                // Delicate Realistic Lower Eyelashes for Real Human & Cute Kawaii!
+                if (shape == "real_human" || shape == "cute" || shape == "diamond")
                 {
-                    using (Pen wing = new Pen(Color.FromArgb(230, 14, 14, 18), 1.9f))
+                    int lowCount = shape == "real_human" ? 10 : 7;
+                    Color lowCol = shape == "diamond"
+                        ? Color.FromArgb(175, 225, 242, 255)
+                        : Color.FromArgb(155, 28, 20, 24);
+                    using (SolidBrush lowBrush = new SolidBrush(lowCol))
+                    {
+                        for (int i = 0; i < lowCount; i++)
+                        {
+                            float t = 0.16f + (i / (float)Math.Max(1, lowCount - 1)) * 0.74f;
+                            float lx = cx - hw * 0.82f + t * (w * 0.84f);
+                            float arch = (float)Math.Sin(t * Math.PI);
+                            float ly = cy + hh * arch * 0.98f;
+                            float fan = (t - 0.45f) * 7.5f;
+                            float len = 2.8f + arch * 1.6f;
+                            DrawTaperedLash(g, lowBrush, lx, ly, fan, len, 0.48f);
+                        }
+                    }
+                }
+
+                // Winged eyeliner flick on Cat & Cute eyes
+                if (shape == "cat" || shape == "cute")
+                {
+                    using (Pen wing = new Pen(rimColor, 2.3f))
                     {
                         wing.EndCap = LineCap.Round;
-                        g.DrawBezier(wing, cx + hw - 2f, cy, cx + hw + 3f, cy - 2f, cx + hw + 5f, cy - 5f, cx + hw + 7f, cy - 7f);
+                        g.DrawBezier(wing, cx + hw - 2f, cy, cx + hw + 4f, cy - 2.5f, cx + hw + 7f, cy - 6.5f, cx + hw + 9.5f, cy - 9.0f);
                     }
                 }
+            }
+        }
+
+        private static void DrawTaperedLash(Graphics g, Brush brush, float rx, float ry, float dx, float dy, float rootHalfW)
+        {
+            float tipX = rx + dx;
+            float tipY = ry + dy;
+            float c1x = rx + dx * 0.35f;
+            float c1y = ry + dy * 0.58f;
+            float c2x = rx + dx * 0.78f;
+            float c2y = ry + dy * 0.92f;
+
+            using (GraphicsPath lp = new GraphicsPath())
+            {
+                lp.AddBezier(rx - rootHalfW, ry, c1x - rootHalfW * 0.45f, c1y, c2x - rootHalfW * 0.15f, c2y, tipX, tipY);
+                lp.AddBezier(tipX, tipY, c2x + rootHalfW * 0.15f, c2y, c1x + rootHalfW * 0.45f, c1y, rx + rootHalfW, ry);
+                lp.CloseFigure();
+                g.FillPath(brush, lp);
             }
         }
 
@@ -1498,8 +2518,44 @@ namespace EyeDock
                 return path;
             }
 
-            float leftY = (shape == "wolf" || shape == "phoenix") ? cy + 2.0f : (shape == "cat" ? cy + 1.4f : cy);
-            float rightY = (shape == "wolf" || shape == "phoenix") ? cy - 2.2f : (shape == "cat" ? cy - 1.6f : cy);
+            if (shape == "cute")
+            {
+                // Rounded expressive anime/doe eye contour with high arch
+                path.AddBezier(
+                    cx - hw, cy + 2.2f,
+                    cx - hw * 0.62f, cy - hh * 1.44f,
+                    cx + hw * 0.62f, cy - hh * 1.44f,
+                    cx + hw, cy + 0.5f);
+                path.AddBezier(
+                    cx + hw, cy + 0.5f,
+                    cx + hw * 0.55f, cy + hh * 1.28f,
+                    cx - hw * 0.55f, cy + hh * 1.28f,
+                    cx - hw, cy + 2.2f);
+                path.CloseFigure();
+                return path;
+            }
+
+            if (shape == "real_human")
+            {
+                // Authentic asymmetric human almond contour (medial peak slightly nasal, gentle lateral tilt)
+                float innerY = cy + 1.6f;
+                float outerY = cy - 0.9f;
+                path.AddBezier(
+                    cx - hw, innerY,
+                    cx - hw * 0.48f, cy - hh * 1.42f,
+                    cx + hw * 0.42f, cy - hh * 1.36f,
+                    cx + hw, outerY);
+                path.AddBezier(
+                    cx + hw, outerY,
+                    cx + hw * 0.46f, cy + hh * 1.34f,
+                    cx - hw * 0.42f, cy + hh * 1.28f,
+                    cx - hw, innerY);
+                path.CloseFigure();
+                return path;
+            }
+
+            float leftY = (shape == "wolf" || shape == "phoenix" || shape == "falcon") ? cy + 2.4f : (shape == "cat" ? cy + 1.8f : cy);
+            float rightY = (shape == "wolf" || shape == "phoenix" || shape == "falcon") ? cy - 2.6f : (shape == "cat" ? cy - 2.0f : cy);
             float ctrlX = (shape == "cat" || shape == "dragon" || shape == "phoenix") ? hw * 0.44f : hw * 0.54f;
 
             path.AddBezier(
@@ -4177,17 +5233,17 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v5.0 Sovereign Dynamic Island Form
+    // Main Living EyeDock v5.5 Ultra-Real HD Dynamic Island Form
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
     {
-        private const int BaseEyeW = 58;
-        private const int BaseEyeH = 30;
+        private const int BaseEyeW = 94;
+        private const int BaseEyeH = 52;
         private const int DockW = 684;
         private const int BarH = 94;
         private const int PanelH = 454;
-        private const int CustomizeH = 198;
+        private const int CustomizeH = 260;
         private const int EyeCareBannerW = 420;
         private const int EyeCareBannerH = 34;
         private const int HotkeyIdPrimary = 0x5151;
@@ -4213,7 +5269,8 @@ namespace EyeDock
         private readonly System.Windows.Forms.Timer _clipDebounceTimer;
         private readonly System.Windows.Forms.Timer _eyeCareTimer;
 
-        private SmoothPanel _eyePanel;
+        private EyeOverlayForm _eyeOverlay;
+        private SmoothPanel _studioMacroPreview;
         private SmoothPanel _eyeCareBanner;
         private Label _eyeCareLabel;
         private SmoothPanel _barPanel;
@@ -4275,6 +5332,7 @@ namespace EyeDock
         private float _eyeHoldProgress;
         private bool _isDraggingEye;
         private Point _dragGrabOffset;
+        private double _eyeMasterAlpha = 1.0;
 
         private long _suppressClipboardUntilTicks;
         private int _eyeCareElapsedSeconds;
@@ -4283,12 +5341,12 @@ namespace EyeDock
 
         private int CurrentEyeW
         {
-            get { return Math.Max(46, (int)Math.Round(BaseEyeW * _eyeSettings.EyeScale)); }
+            get { return Math.Max(68, (int)Math.Round(BaseEyeW * _eyeSettings.EyeScale)); }
         }
 
         private int CurrentEyeH
         {
-            get { return Math.Max(24, (int)Math.Round(BaseEyeH * _eyeSettings.EyeScale)); }
+            get { return Math.Max(38, (int)Math.Round(BaseEyeH * _eyeSettings.EyeScale)); }
         }
 
         protected override CreateParams CreateParams
@@ -4308,7 +5366,7 @@ namespace EyeDock
             _monitor = new SystemMonitor();
             _eyeSettings = _store.LoadSettings();
 
-            Text = "EyeDock v5.0";
+            Text = "EyeDock v5.5";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -4319,9 +5377,11 @@ namespace EyeDock
             KeyPreview = true;
             AllowDrop = true;
 
+            BuildEyeOverlay();
             BuildUi();
             BuildMenusAndTray();
             AttachDropRecursive(this);
+            AttachDropRecursive(_eyeOverlay);
 
             _collapseTimer = new System.Windows.Forms.Timer();
             _collapseTimer.Interval = 440;
@@ -4402,7 +5462,7 @@ namespace EyeDock
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
             if (_trayIcon != null)
             {
-                _trayIcon.Text = string.Format("EyeDock v5.0 ({0} للبحث السريع)", _activeHotkeyLabel);
+                _trayIcon.Text = string.Format("EyeDock v5.5 ({0} للبحث السريع)", _activeHotkeyLabel);
             }
         }
 
@@ -4413,17 +5473,19 @@ namespace EyeDock
                 int id = m.WParam.ToInt32();
                 if (id == HotkeyIdPrimary || id == HotkeyIdFallback)
                 {
-                    if (!_autoPaused)
-                    {
-                        Opacity = 1.0;
-                        Show();
-                        TopMost = true;
-                        string targetCat = string.IsNullOrEmpty(_activeCategory) ? "apps" : _activeCategory;
-                        ShowCategory(targetCat);
-                        Activate();
-                        _searchBox.Focus();
-                        _searchBox.SelectAll();
-                    }
+                if (!_autoPaused)
+                {
+                    _eyeMasterAlpha = 1.0;
+                    Opacity = 1.0;
+                    Show();
+                    if (_eyeOverlay != null && !_eyeOverlay.Visible) _eyeOverlay.Show();
+                    TopMost = true;
+                    string targetCat = string.IsNullOrEmpty(_activeCategory) ? "apps" : _activeCategory;
+                    ShowCategory(targetCat);
+                    Activate();
+                    _searchBox.Focus();
+                    _searchBox.SelectAll();
+                }
                     return;
                 }
             }
@@ -4584,6 +5646,7 @@ namespace EyeDock
                 e.Effect = DragDropEffects.Copy;
                 _isDropHovering = true;
                 _collapseTimer.Stop();
+                _eyeMasterAlpha = 1.0;
                 Opacity = 1.0;
                 if (!_expanded || _activeCategory != "shelf")
                 {
@@ -4591,7 +5654,7 @@ namespace EyeDock
                     ShowCategory("shelf");
                 }
                 ShowFlashStatus("🧲 أفلت الملفات هنا لحفظها في الرف السريع!", ColCyan);
-                _eyePanel.Invalidate();
+                RefreshEyeOverlay();
             }
             else
             {
@@ -4613,10 +5676,12 @@ namespace EyeDock
 
         private void OnAnyDragLeave(object sender, EventArgs e)
         {
-            if (_isDropHovering && !Bounds.Contains(Cursor.Position))
+            Point cur = Cursor.Position;
+            bool insideEye = _eyeOverlay != null && _eyeOverlay.Bounds.Contains(cur);
+            if (_isDropHovering && !Bounds.Contains(cur) && !insideEye)
             {
                 _isDropHovering = false;
-                _eyePanel.Invalidate();
+                RefreshEyeOverlay();
                 _collapseTimer.Start();
             }
         }
@@ -4624,7 +5689,7 @@ namespace EyeDock
         private void OnAnyDragDrop(object sender, DragEventArgs e)
         {
             _isDropHovering = false;
-            _eyePanel.Invalidate();
+            RefreshEyeOverlay();
             if (_isDraggingOutCard) return;
 
             try
@@ -4730,7 +5795,7 @@ namespace EyeDock
             _eyeMenu.Items.Add("📂 فتح مجلد بيانات EyeDock", null, delegate { OpenPath(_store.DataDir); });
             _eyeMenu.Items.Add(new ToolStripSeparator());
             _eyeMenu.Items.Add("✕ إغلاق EyeDock", null, delegate { ExitApp(); });
-            _eyePanel.ContextMenuStrip = _eyeMenu;
+            if (_eyeOverlay != null) _eyeOverlay.ContextMenuStrip = _eyeMenu;
 
             _itemMenu = new ContextMenuStrip();
             _itemMenu.RightToLeft = RightToLeft.Yes;
@@ -4816,7 +5881,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            _trayIcon.Text = "EyeDock v5.0 (Alt+Space للبحث السريع)";
+            _trayIcon.Text = "EyeDock v5.5 (Alt+Space للبحث السريع)";
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -4857,40 +5922,68 @@ namespace EyeDock
             UpdateLayoutBounds();
         }
 
-        // -- Build Complete UI --
+        // -- Build 32-Bit Per-Pixel Alpha Living Eye Overlay & Complete UI --
 
-        private void BuildUi()
+        private Rectangle GetEyeScreenRect()
         {
-            // 1. Top Floating Living Eye Pill
-            _eyePanel = new SmoothPanel();
-            _eyePanel.Size = new Size(CurrentEyeW, CurrentEyeH);
-            _eyePanel.BackColor = ColTransparent;
-            _eyePanel.Cursor = Cursors.Hand;
-            _eyePanel.Paint += delegate(object s, PaintEventArgs e)
+            int ew = CurrentEyeW;
+            int eh = CurrentEyeH;
+            bool useCustom = _eyeSettings.HasCustomPos && !(_eyeSettings.CustomX == -1 && _eyeSettings.CustomY == -1);
+            Rectangle screen = useCustom
+                ? Screen.FromPoint(new Point(_eyeSettings.CustomX, _eyeSettings.CustomY)).Bounds
+                : Screen.PrimaryScreen.Bounds;
+
+            int eyeAbsX = useCustom
+                ? Math.Max(screen.Left + 2, Math.Min(screen.Right - ew - 2, _eyeSettings.CustomX))
+                : screen.Left + Math.Max(0, (screen.Width - ew) / 2);
+            int eyeAbsY = useCustom
+                ? Math.Max(screen.Top + 1, Math.Min(screen.Bottom - eh - 2, _eyeSettings.CustomY))
+                : screen.Top + 2;
+
+            return new Rectangle(eyeAbsX, eyeAbsY, ew, eh);
+        }
+
+        private void RefreshEyeOverlay()
+        {
+            if (_eyeOverlay == null || _eyeOverlay.IsDisposed || _autoPaused) return;
+            Rectangle r = GetEyeScreenRect();
+            byte alphaByte = (byte)Math.Max(30, Math.Min(255, (int)Math.Round(_eyeMasterAlpha * 255.0)));
+            _eyeOverlay.PresentEye(r.X, r.Y, r.Width, r.Height, alphaByte);
+            if (_customizeOpen && _studioMacroPreview != null && _studioMacroPreview.Visible)
+            {
+                _studioMacroPreview.Invalidate();
+            }
+        }
+
+        private void BuildEyeOverlay()
+        {
+            _eyeOverlay = new EyeOverlayForm();
+            _eyeOverlay.RenderCallback = delegate(Graphics g, RectangleF rect)
             {
                 Color iris = _eyeCareBreakActive ? Color.FromArgb(48, 209, 88) : Color.FromArgb(_eyeSettings.ColorArgb);
                 EyeRenderer.DrawEye(
-                    e.Graphics,
-                    new RectangleF(0, 0, _eyePanel.Width, _eyePanel.Height),
+                    g,
+                    rect,
                     _eyeSettings.Shape,
                     iris,
                     _lookX, _lookY, _blinkAmount, _eyeHovered, _eyeGlowPhase,
                     _eyeHoldProgress, _isDraggingEye, _isDropHovering);
             };
-            _eyePanel.MouseEnter += delegate
+            _eyeOverlay.MouseEnter += delegate
             {
                 if (_autoPaused || _isDraggingEye) return;
                 _collapseTimer.Stop();
+                _eyeMasterAlpha = 1.0;
                 Opacity = 1.0;
                 _eyeHovered = true;
-                _eyePanel.Invalidate();
+                RefreshEyeOverlay();
                 ExpandBar();
             };
-            _eyePanel.MouseLeave += delegate
+            _eyeOverlay.MouseLeave += delegate
             {
                 if (!_isDraggingEye) _collapseTimer.Start();
             };
-            _eyePanel.MouseDown += delegate(object s, MouseEventArgs me)
+            _eyeOverlay.MouseDown += delegate(object s, MouseEventArgs me)
             {
                 if (me.Button != MouseButtons.Left) return;
                 _collapseTimer.Stop();
@@ -4899,12 +5992,16 @@ namespace EyeDock
                 _eyePressStartTicks = DateTime.UtcNow.Ticks;
                 _eyeHoldProgress = 0.08f;
                 Point cur = Cursor.Position;
-                Point eyeScr = _eyePanel.PointToScreen(Point.Empty);
-                _dragGrabOffset = new Point(cur.X - eyeScr.X, cur.Y - eyeScr.Y);
-                _eyePanel.Invalidate();
+                Rectangle er = GetEyeScreenRect();
+                _dragGrabOffset = new Point(cur.X - er.X, cur.Y - er.Y);
+                RefreshEyeOverlay();
             };
-            Controls.Add(_eyePanel);
+            _eyeOverlay.Show();
+            RefreshEyeOverlay();
+        }
 
+        private void BuildUi()
+        {
             // 1B. Non-Intrusive 20-20-20 Eye Care Floating Micro-Pill
             _eyeCareBanner = new SmoothPanel();
             _eyeCareBanner.Size = new Size(EyeCareBannerW, EyeCareBannerH);
@@ -4985,7 +6082,7 @@ namespace EyeDock
             _barPanel.Controls.Add(styleLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = "جاهز • EyeDock v5.0";
+            _statusLabel.Text = "جاهز • EyeDock v5.5 HD";
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -5508,7 +6605,7 @@ namespace EyeDock
             }
         }
 
-        // -- Customization Studio v5.0 (10 Shapes + Colors + Sizes + Feature Toggles) --
+        // -- Customization Studio v5.5 (15 Ultra-HD Eyes + Live Macro Zoom Preview + 4 Sizes) --
 
         private void BuildCustomizePanel()
         {
@@ -5534,23 +6631,52 @@ namespace EyeDock
             _customizePanel.Controls.Add(doneBtn);
 
             Label head = new Label();
-            head.Text = "🎨 استوديو العين الحية والإعدادات الحصرية (v5.0)";
+            head.Text = "🎨 استوديو العيون الحية فائقة الدقة (15 عيناً HD — v5.5)";
             head.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
             head.RightToLeft = RightToLeft.Yes;
             head.TextAlign = ContentAlignment.MiddleLeft;
-            head.Size = new Size(340, 22);
-            head.Location = new Point(DockW - 356, 10);
+            head.Size = new Size(380, 22);
+            head.Location = new Point(DockW - 396, 10);
             _customizePanel.Controls.Add(head);
 
-            // Row 1: All 10 Realistic & Fantasy Eye Species
+            // Left Magnified Macro HD Live Preview Showcase Card (144 x 94)
+            _studioMacroPreview = new SmoothPanel();
+            _studioMacroPreview.Size = new Size(144, 94);
+            _studioMacroPreview.Location = new Point(14, 40);
+            _studioMacroPreview.BackColor = Color.Transparent;
+            _studioMacroPreview.Paint += delegate(object s, PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.HighQuality;
+                Color accent = Color.FromArgb(_eyeSettings.ColorArgb);
+                GraphicsHelper.FillAndStrokeRounded(g, 0.5f, 0.5f, _studioMacroPreview.Width - 1.5f, _studioMacroPreview.Height - 1.5f, 14f, Color.FromArgb(16, 18, 26), Color.FromArgb(120, accent), 1.2f);
+
+                EyeRenderer.DrawEye(
+                    g,
+                    new RectangleF(4f, 4f, _studioMacroPreview.Width - 8f, _studioMacroPreview.Height - 22f),
+                    _eyeSettings.Shape,
+                    accent,
+                    _lookX, _lookY, _blinkAmount, true, _eyeGlowPhase,
+                    0f, false, false);
+
+                using (Font tagF = new Font("Segoe UI", 7.4f, FontStyle.Bold))
+                {
+                    TextRenderer.DrawText(g, "معاينة مكبّرة HD", tagF,
+                        new Rectangle(0, _studioMacroPreview.Height - 18, _studioMacroPreview.Width, 16),
+                        ColMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                }
+            };
+            _customizePanel.Controls.Add(_studioMacroPreview);
+
+            // Right Multi-Row Grid for All 15 Ultra-HD Realistic & Fantasy Eyes
             FlowLayoutPanel shapesRow = new FlowLayoutPanel();
             shapesRow.FlowDirection = FlowDirection.RightToLeft;
-            shapesRow.WrapContents = false;
+            shapesRow.WrapContents = true;
             shapesRow.BackColor = Color.Transparent;
-            shapesRow.Size = new Size(DockW - 24, 34);
-            shapesRow.Location = new Point(12, 40);
+            shapesRow.Size = new Size(DockW - 174, 98);
+            shapesRow.Location = new Point(162, 38);
 
             for (int i = 0; i < EyeRenderer.Shapes.Length; i++)
             {
@@ -5559,9 +6685,10 @@ namespace EyeDock
 
                 PillButton btn = new PillButton();
                 btn.Text = shapeLabel;
-                btn.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
-                btn.Size = new Size(61, 27);
-                btn.Margin = new Padding(4, 2, 0, 0);
+                btn.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
+                int pillW = Math.Max(78, TextRenderer.MeasureText(shapeLabel, btn.Font).Width + 16);
+                btn.Size = new Size(pillW, 27);
+                btn.Margin = new Padding(4, 3, 0, 1);
                 btn.CornerRadius = 10;
                 btn.Tag = shapeKey;
                 btn.Click += delegate
@@ -5570,27 +6697,27 @@ namespace EyeDock
                     _store.SaveSettings(_eyeSettings);
                     RefreshCustomizeSelection(shapesRow);
                     TriggerBlink();
-                    _eyePanel.Invalidate();
+                    RefreshEyeOverlay();
                 };
                 shapesRow.Controls.Add(btn);
             }
             RefreshCustomizeSelection(shapesRow);
             _customizePanel.Controls.Add(shapesRow);
 
-            // Row 2: 8 Vibrant Color Swatches + Custom Color + 3 Eye Scale Pills
+            // Row: 10 Natural & Vibrant Color Swatches + Custom Color + 4 Eye Scale Pills (incl. Ultra HD)
             FlowLayoutPanel colorsRow = new FlowLayoutPanel();
             colorsRow.FlowDirection = FlowDirection.RightToLeft;
             colorsRow.WrapContents = false;
             colorsRow.BackColor = Color.Transparent;
-            colorsRow.Size = new Size(DockW - 28, 38);
-            colorsRow.Location = new Point(14, 80);
+            colorsRow.Size = new Size(DockW - 28, 36);
+            colorsRow.Location = new Point(14, 142);
 
             for (int i = 0; i < EyeRenderer.PresetColors.Length; i++)
             {
                 Color presetCol = EyeRenderer.PresetColors[i].Value;
                 SmoothPanel swatch = new SmoothPanel();
-                swatch.Size = new Size(28, 28);
-                swatch.Margin = new Padding(5, 5, 0, 0);
+                swatch.Size = new Size(25, 25);
+                swatch.Margin = new Padding(4, 5, 0, 0);
                 swatch.BackColor = Color.Transparent;
                 swatch.Cursor = Cursors.Hand;
                 swatch.Paint += delegate(object s, PaintEventArgs e)
@@ -5599,13 +6726,13 @@ namespace EyeDock
                     bool sel = _eyeSettings.ColorArgb == presetCol.ToArgb();
                     using (SolidBrush br = new SolidBrush(presetCol))
                     {
-                        e.Graphics.FillEllipse(br, 3, 3, 22, 22);
+                        e.Graphics.FillEllipse(br, 2.5f, 2.5f, 20f, 20f);
                     }
                     if (sel)
                     {
-                        using (Pen p = new Pen(Color.White, 2.1f))
+                        using (Pen p = new Pen(Color.White, 2.0f))
                         {
-                            e.Graphics.DrawEllipse(p, 2, 2, 24, 24);
+                            e.Graphics.DrawEllipse(p, 1.5f, 1.5f, 22f, 22f);
                         }
                     }
                 };
@@ -5616,16 +6743,16 @@ namespace EyeDock
                     colorsRow.Invalidate(true);
                     _customizePanel.Invalidate();
                     _barPanel.Invalidate();
-                    _eyePanel.Invalidate();
+                    RefreshEyeOverlay();
                 };
                 colorsRow.Controls.Add(swatch);
             }
 
             PillButton customBtn = new PillButton();
             customBtn.Text = "لون مخصص...";
-            customBtn.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
-            customBtn.Size = new Size(86, 27);
-            customBtn.Margin = new Padding(7, 5, 0, 0);
+            customBtn.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
+            customBtn.Size = new Size(80, 26);
+            customBtn.Margin = new Padding(6, 5, 0, 0);
             customBtn.CornerRadius = 10;
             customBtn.Click += delegate
             {
@@ -5641,18 +6768,18 @@ namespace EyeDock
                         colorsRow.Invalidate(true);
                         _customizePanel.Invalidate();
                         _barPanel.Invalidate();
-                        _eyePanel.Invalidate();
+                        RefreshEyeOverlay();
                     }
                 }
             };
             colorsRow.Controls.Add(customBtn);
 
-            // Eye Size Presets right on Row 2
             KeyValuePair<string, float>[] sizes = new KeyValuePair<string, float>[]
             {
-                new KeyValuePair<string, float>("حجم: صغير", 0.85f),
+                new KeyValuePair<string, float>("صغير", 0.82f),
                 new KeyValuePair<string, float>("متوسط", 1.0f),
-                new KeyValuePair<string, float>("كبير", 1.24f)
+                new KeyValuePair<string, float>("كبير", 1.22f),
+                new KeyValuePair<string, float>("فائق HD ✦", 1.45f)
             };
             List<PillButton> sizeBtns = new List<PillButton>();
             Action refreshSizes = delegate
@@ -5672,19 +6799,19 @@ namespace EyeDock
                 float targetScale = sizes[si].Value;
                 PillButton sb = new PillButton();
                 sb.Text = sizes[si].Key;
-                sb.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
-                sb.Size = new Size(si == 0 ? 74 : 56, 27);
-                sb.Margin = new Padding(5, 5, 0, 0);
+                sb.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+                int sw = TextRenderer.MeasureText(sizes[si].Key, sb.Font).Width + 14;
+                sb.Size = new Size(sw, 26);
+                sb.Margin = new Padding(4, 5, 0, 0);
                 sb.CornerRadius = 10;
                 sb.Tag = targetScale;
                 sb.Click += delegate
                 {
                     _eyeSettings.EyeScale = targetScale;
                     _store.SaveSettings(_eyeSettings);
-                    _eyePanel.Size = new Size(CurrentEyeW, CurrentEyeH);
                     refreshSizes();
                     UpdateLayoutBounds();
-                    _eyePanel.Invalidate();
+                    RefreshEyeOverlay();
                 };
                 sizeBtns.Add(sb);
                 colorsRow.Controls.Add(sb);
@@ -5692,13 +6819,13 @@ namespace EyeDock
             refreshSizes();
             _customizePanel.Controls.Add(colorsRow);
 
-            // Row 3: Exclusive Power Toggles (Ghost Stealth, 20-20-20 Eye Care, Clipboard Vault, Run at Windows Startup)
+            // Row: Exclusive Power Toggles (Ghost Stealth, 20-20-20 Eye Care, Clipboard Vault, Run at Windows Startup)
             FlowLayoutPanel togglesRow = new FlowLayoutPanel();
             togglesRow.FlowDirection = FlowDirection.RightToLeft;
             togglesRow.WrapContents = false;
             togglesRow.BackColor = Color.Transparent;
             togglesRow.Size = new Size(DockW - 28, 34);
-            togglesRow.Location = new Point(14, 124);
+            togglesRow.Location = new Point(14, 184);
 
             PillButton stealthBtn = CreateTogglePill(
                 "👻 شفافية الهدوء",
@@ -5709,7 +6836,11 @@ namespace EyeDock
                 _eyeSettings.StealthIdle = !_eyeSettings.StealthIdle;
                 _store.SaveSettings(_eyeSettings);
                 StyleTogglePill(stealthBtn, _eyeSettings.StealthIdle, ColCyan);
-                if (!_eyeSettings.StealthIdle) Opacity = 1.0;
+                if (!_eyeSettings.StealthIdle)
+                {
+                    _eyeMasterAlpha = 1.0;
+                    RefreshEyeOverlay();
+                }
             };
             togglesRow.Controls.Add(stealthBtn);
 
@@ -5755,8 +6886,8 @@ namespace EyeDock
             _customizePanel.Controls.Add(togglesRow);
 
             Label tip = new Label();
-            tip.Text = "اضغط مطولاً على العين لسحبها لأي مكان  •  اسحب أي ملف فوق العين لحفظه في الرف السريع";
-            tip.Font = new Font("Segoe UI", 8f, FontStyle.Regular);
+            tip.Text = "5 عيون جديدة فائقة الدقة: بشرية حقيقية • مرعبة دموية • لطيفة • صقر حر • ألماسية  |  حجم (فائق HD) يبرز أدق التفاصيل";
+            tip.Font = new Font("Segoe UI", 7.9f, FontStyle.Regular);
             tip.ForeColor = ColMuted;
             tip.BackColor = Color.Transparent;
             tip.RightToLeft = RightToLeft.Yes;
@@ -5996,7 +7127,7 @@ namespace EyeDock
 
         private void OnFrameTick(object sender, EventArgs e)
         {
-            if (_autoPaused || !Visible) return;
+            if (_autoPaused || _eyeOverlay == null || _eyeOverlay.IsDisposed) return;
 
             int ew = CurrentEyeW;
             int eh = CurrentEyeH;
@@ -6011,23 +7142,22 @@ namespace EyeDock
                     _eyeMouseDown = false;
                     _isDraggingEye = false;
                     _eyeHoldProgress = 0f;
-                    _eyePanel.Cursor = Cursors.Hand;
+                    _eyeOverlay.Cursor = Cursors.Hand;
                     if (wasDragging)
                     {
-                        // Magnetic top-center snap if dropped within 32px of primary top center
                         Rectangle pri = Screen.PrimaryScreen.Bounds;
                         int topCenterX = pri.Left + (pri.Width - ew) / 2;
-                        if (Math.Abs(_eyeSettings.CustomX - topCenterX) <= 32 && Math.Abs(_eyeSettings.CustomY - (pri.Top + 3)) <= 24)
+                        if (Math.Abs(_eyeSettings.CustomX - topCenterX) <= 32 && Math.Abs(_eyeSettings.CustomY - (pri.Top + 2)) <= 24)
                         {
                             _eyeSettings.HasCustomPos = false;
                             _eyeSettings.CustomX = -1;
                             _eyeSettings.CustomY = -1;
-                            UpdateLayoutBounds();
                         }
                         _store.SaveSettings(_eyeSettings);
+                        UpdateLayoutBounds();
                         TriggerBlink();
                     }
-                    _eyePanel.Invalidate();
+                    RefreshEyeOverlay();
                 }
                 else if (!_isDraggingEye)
                 {
@@ -6037,7 +7167,7 @@ namespace EyeDock
                     {
                         _isDraggingEye = true;
                         _eyeHoldProgress = 1f;
-                        _eyePanel.Cursor = Cursors.SizeAll;
+                        _eyeOverlay.Cursor = Cursors.SizeAll;
                         _expanded = false;
                         _customizeOpen = false;
                         _activeCategory = null;
@@ -6045,28 +7175,28 @@ namespace EyeDock
                         _dropdownPanel.Visible = false;
                         _customizePanel.Visible = false;
                         _barPanel.Visible = false;
+                        UpdateLayoutBounds();
                         Point cur0 = Cursor.Position;
                         Rectangle wa0 = Screen.FromPoint(cur0).Bounds;
-                        int sx = Math.Max(wa0.Left + 4, Math.Min(wa0.Right - ew - 4, cur0.X - _dragGrabOffset.X));
-                        int sy = Math.Max(wa0.Top + 2, Math.Min(wa0.Bottom - eh - 4, cur0.Y - _dragGrabOffset.Y));
-                        _eyePanel.Location = new Point(0, 0);
-                        SetBounds(sx, sy, ew, eh);
+                        int sx = Math.Max(wa0.Left + 2, Math.Min(wa0.Right - ew - 2, cur0.X - _dragGrabOffset.X));
+                        int sy = Math.Max(wa0.Top + 1, Math.Min(wa0.Bottom - eh - 2, cur0.Y - _dragGrabOffset.Y));
+                        _eyeSettings.HasCustomPos = true;
+                        _eyeSettings.CustomX = sx;
+                        _eyeSettings.CustomY = sy;
                         TriggerBlink();
                     }
-                    _eyePanel.Invalidate();
+                    RefreshEyeOverlay();
                 }
                 else
                 {
                     Point cur = Cursor.Position;
                     Rectangle wa = Screen.FromPoint(cur).Bounds;
-                    int nx = Math.Max(wa.Left + 4, Math.Min(wa.Right - ew - 4, cur.X - _dragGrabOffset.X));
-                    int ny = Math.Max(wa.Top + 2, Math.Min(wa.Bottom - eh - 4, cur.Y - _dragGrabOffset.Y));
+                    int nx = Math.Max(wa.Left + 2, Math.Min(wa.Right - ew - 2, cur.X - _dragGrabOffset.X));
+                    int ny = Math.Max(wa.Top + 1, Math.Min(wa.Bottom - eh - 2, cur.Y - _dragGrabOffset.Y));
                     _eyeSettings.HasCustomPos = true;
                     _eyeSettings.CustomX = nx;
                     _eyeSettings.CustomY = ny;
-                    _eyePanel.Location = new Point(0, 0);
-                    SetBounds(nx, ny, ew, eh);
-                    _eyePanel.Invalidate();
+                    RefreshEyeOverlay();
                     return;
                 }
             }
@@ -6108,9 +7238,11 @@ namespace EyeDock
                 _stationaryFrames++;
             }
 
-            Point eyeCenter = _eyePanel.PointToScreen(new Point(_eyePanel.Width / 2, _eyePanel.Height / 2));
-            float dx = cursor.X - eyeCenter.X;
-            float dy = cursor.Y - eyeCenter.Y;
+            Rectangle eyeRect = GetEyeScreenRect();
+            float eyeCenterX = eyeRect.X + eyeRect.Width / 2f;
+            float eyeCenterY = eyeRect.Y + eyeRect.Height / 2f;
+            float dx = cursor.X - eyeCenterX;
+            float dy = cursor.Y - eyeCenterY;
             float dist = (float)Math.Sqrt(dx * dx + dy * dy);
             float normDist = Math.Min(1f, dist / 260f);
             float targetLX = dist > 1f ? (dx / dist) * normDist : 0f;
@@ -6131,28 +7263,29 @@ namespace EyeDock
                 eyeNeedsRedraw = true;
             }
 
-            // Ghost Stealth Fade when collapsed & idle
+            // Ghost Stealth Per-Pixel Alpha Fade when collapsed & idle
             if (!_isDraggingOutCard)
             {
-                double desiredOpacity = 1.0;
-                if (_eyeSettings.StealthIdle && !_expanded && !_isDropHovering && !_eyeCareBreakActive && dist > 155f)
+                double desiredAlpha = 1.0;
+                if (_eyeSettings.StealthIdle && !_expanded && !_isDropHovering && !_eyeCareBreakActive && dist > 165f)
                 {
-                    desiredOpacity = 0.45;
+                    desiredAlpha = 0.45;
                 }
-                if (Math.Abs(Opacity - desiredOpacity) > 0.02)
+                if (Math.Abs(_eyeMasterAlpha - desiredAlpha) > 0.02)
                 {
-                    Opacity += (desiredOpacity - Opacity) * 0.22;
+                    _eyeMasterAlpha += (desiredAlpha - _eyeMasterAlpha) * 0.22;
+                    eyeNeedsRedraw = true;
                 }
-                else if (Opacity != desiredOpacity)
+                else if (_eyeMasterAlpha != desiredAlpha)
                 {
-                    Opacity = desiredOpacity;
+                    _eyeMasterAlpha = desiredAlpha;
+                    eyeNeedsRedraw = true;
                 }
             }
 
-            if (eyeNeedsRedraw) _eyePanel.Invalidate();
+            if (eyeNeedsRedraw) RefreshEyeOverlay();
             if (_dropdownPanel.Visible) _cardList.StepAnimation();
 
-            // Adaptive Power-Saving Frame Pacing: drop to 75ms when collapsed & completely still
             bool canSleep = !_expanded &&
                             _blinkDir == 0 &&
                             !_eyeMouseDown &&
@@ -6164,40 +7297,33 @@ namespace EyeDock
             if (_tickTimer.Interval != targetInterval) _tickTimer.Interval = targetInterval;
         }
 
-        // -- Multi-Monitor Safe Vertical Stack Layout --
+        // -- Multi-Monitor Safe Vertical Stack Layout (32-Bit Layered Eye + Glass Dock) --
 
         private void UpdateLayoutBounds()
         {
-            int ew = CurrentEyeW;
-            int eh = CurrentEyeH;
-            _eyePanel.Size = new Size(ew, eh);
+            Rectangle eyeRect = GetEyeScreenRect();
+            RefreshEyeOverlay();
 
-            bool useCustom = _eyeSettings.HasCustomPos && !(_eyeSettings.CustomX == -1 && _eyeSettings.CustomY == -1);
-            Rectangle screen = useCustom
-                ? Screen.FromPoint(new Point(_eyeSettings.CustomX, _eyeSettings.CustomY)).Bounds
-                : Screen.PrimaryScreen.Bounds;
+            if (!_expanded && !_eyeCareBreakActive)
+            {
+                _customizePanel.Visible = false;
+                _barPanel.Visible = false;
+                _dropdownPanel.Visible = false;
+                _eyeCareBanner.Visible = false;
+                // Park dock offscreen while keeping Win32 Handle alive for Global Hotkey & Clipboard Listener!
+                SetBounds(-32000, -32000, 1, 1);
+                return;
+            }
 
-            int eyeAbsX = useCustom
-                ? Math.Max(screen.Left + 4, Math.Min(screen.Right - ew - 4, _eyeSettings.CustomX))
-                : screen.Left + Math.Max(0, (screen.Width - ew) / 2);
-            int eyeAbsY = useCustom
-                ? Math.Max(screen.Top + 2, Math.Min(screen.Bottom - eh - 4, _eyeSettings.CustomY))
-                : screen.Top + 3;
-
-            int width = _expanded ? DockW : (_eyeCareBreakActive ? EyeCareBannerW : ew);
-            int formX = (_expanded || _eyeCareBreakActive)
-                ? Math.Max(screen.Left + 4, Math.Min(screen.Right - width - 4, eyeAbsX + (ew - width) / 2))
-                : eyeAbsX;
-
-            int eyeRelX = Math.Max(0, Math.Min(width - ew, eyeAbsX - formX));
-            int yCursor = eh;
+            Rectangle screen = Screen.FromPoint(new Point(eyeRect.X + eyeRect.Width / 2, eyeRect.Y + eyeRect.Height / 2)).Bounds;
+            int width = _expanded ? DockW : EyeCareBannerW;
+            int formX = Math.Max(screen.Left + 4, Math.Min(screen.Right - width - 4, eyeRect.X + (eyeRect.Width - width) / 2));
+            int yCursor = 0;
 
             SuspendLayout();
-            _eyePanel.Location = new Point(eyeRelX, 0);
 
             if (_eyeCareBreakActive)
             {
-                yCursor += 5;
                 _eyeCareBanner.Location = new Point((width - EyeCareBannerW) / 2, yCursor);
                 _eyeCareBanner.Visible = true;
                 yCursor += EyeCareBannerH;
@@ -6211,7 +7337,7 @@ namespace EyeDock
             {
                 if (_customizeOpen)
                 {
-                    yCursor += 6;
+                    if (yCursor > 0) yCursor += 6;
                     _customizePanel.Location = new Point(0, yCursor);
                     _customizePanel.Visible = true;
                     yCursor += CustomizeH;
@@ -6221,7 +7347,7 @@ namespace EyeDock
                     _customizePanel.Visible = false;
                 }
 
-                yCursor += 6;
+                if (yCursor > 0) yCursor += 6;
                 _barPanel.Location = new Point(0, yCursor);
                 _barPanel.Visible = true;
                 yCursor += BarH;
@@ -6247,13 +7373,15 @@ namespace EyeDock
                 _dropdownPanel.Visible = false;
             }
 
-            int formY = eyeAbsY;
-            if ((_expanded || _eyeCareBreakActive) && formY + yCursor > screen.Bottom - 4)
+            int formY = eyeRect.Bottom + 4;
+            if (formY + yCursor > screen.Bottom - 4)
             {
-                formY = Math.Max(screen.Top + 4, screen.Bottom - yCursor - 4);
+                // If Eye was dragged near bottom of screen, open Dock gracefully ABOVE the Eye!
+                int aboveY = eyeRect.Top - yCursor - 4;
+                formY = aboveY >= screen.Top + 4 ? aboveY : Math.Max(screen.Top + 4, screen.Bottom - yCursor - 4);
             }
 
-            SetBounds(formX, formY, width, yCursor);
+            SetBounds(formX, formY, width, Math.Max(1, yCursor));
             ResumeLayout(true);
         }
 
@@ -6261,6 +7389,7 @@ namespace EyeDock
         {
             if (_autoPaused) return;
             _collapseTimer.Stop();
+            _eyeMasterAlpha = 1.0;
             Opacity = 1.0;
             if (_tickTimer.Interval != 16) _tickTimer.Interval = 16;
             if (!_expanded)
@@ -6274,6 +7403,7 @@ namespace EyeDock
         {
             if (_autoPaused) return;
             _collapseTimer.Stop();
+            _eyeMasterAlpha = 1.0;
             Opacity = 1.0;
             _expanded = true;
             _customizeOpen = true;
@@ -6306,8 +7436,8 @@ namespace EyeDock
             _eyeHovered = false;
             _searchBox.Text = "";
             InvalidateCategoryPills(); _barPanel.Invalidate(); _dropdownPanel.Invalidate();
-            _eyePanel.Invalidate();
             UpdateLayoutBounds();
+            RefreshEyeOverlay();
         }
 
         private void OnCollapseTimerTick(object sender, EventArgs e)
@@ -6315,7 +7445,11 @@ namespace EyeDock
             _collapseTimer.Stop();
             if (_isDraggingOutCard || _isDropHovering) return;
             if (_itemMenu.Visible || _eyeMenu.Visible) return;
-            if (Bounds.Contains(Cursor.Position)) return;
+            Point cur = Cursor.Position;
+            Rectangle eyeBridge = GetEyeScreenRect();
+            eyeBridge.Inflate(10, 10);
+            if (eyeBridge.Contains(cur)) return;
+            if ((_expanded || _eyeCareBreakActive) && Bounds.Contains(cur)) return;
             if (_searchBox.Focused && _searchBox.Text.Trim().Length > 0) return;
             if (_previewOverlay != null && _previewOverlay.Visible) return;
             Collapse();
@@ -6332,6 +7466,7 @@ namespace EyeDock
                 _autoPaused = true;
                 _store.SetPaused(true);
                 Collapse();
+                if (_eyeOverlay != null) _eyeOverlay.Hide();
                 Hide();
                 _guardTimer.Interval = 3000;
             }
@@ -6341,6 +7476,11 @@ namespace EyeDock
                 _store.SetPaused(false);
                 _guardTimer.Interval = 2500;
                 Show();
+                if (_eyeOverlay != null)
+                {
+                    _eyeOverlay.Show();
+                    _eyeOverlay.TopMost = true;
+                }
                 TopMost = true;
                 UpdateLayoutBounds();
                 if (!_store.IsScanning)
@@ -6697,6 +7837,10 @@ namespace EyeDock
             _eyeCareTimer.Stop();
             _store.StopRealtimeWatchers();
             DisposePreviewBitmap();
+            if (_eyeOverlay != null && !_eyeOverlay.IsDisposed)
+            {
+                try { _eyeOverlay.Close(); _eyeOverlay.Dispose(); } catch { }
+            }
             try { NativeMethods.UnregisterHotKey(Handle, HotkeyIdPrimary); } catch { }
             try { NativeMethods.UnregisterHotKey(Handle, HotkeyIdFallback); } catch { }
             try { NativeMethods.RemoveClipboardFormatListener(Handle); } catch { }
@@ -6741,7 +7885,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v5.0", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v5.5", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
