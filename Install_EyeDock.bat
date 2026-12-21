@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableDelayedExpansion
-title EyeDock v5.5 - Windows 10/11 Native Setup (No Python Needed)
+title EyeDock v5.6 - Windows 10/11 Native Setup (No Python Needed)
 color 0B
 
 echo ============================================================
-echo   EyeDock v5.5 - Ultra-Real HD Living Eyes ^& Dynamic Island
+echo   EyeDock v5.6 - Ultra-Real HD Living Eyes ^& Dynamic Island
 echo   Native Windows .EXE  ^|  Zero Python  ^|  Zero SDKs
 echo ============================================================
 echo.
@@ -31,7 +31,7 @@ taskkill /F /IM EyeDock.exe >nul 2>&1
 set "INSTALL_DIR=%LOCALAPPDATA%\Programs\EyeDock"
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
 
-echo [*] Building native EyeDock.exe v5.5 ^(no Python required^)...
+echo [*] Building native EyeDock.exe v5.6 ^(no Python required^)...
 "%CSC_EXE%" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output ^
   /win32icon:"%~dp0eye_dock.ico" ^
   /r:System.dll ^
@@ -62,7 +62,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$sc1.TargetPath = '%INSTALL_DIR%\EyeDock.exe'; " ^
   "$sc1.WorkingDirectory = '%INSTALL_DIR%'; " ^
   "$sc1.IconLocation = '%INSTALL_DIR%\eye_dock.ico,0'; " ^
-  "$sc1.Description = 'EyeDock v5.5 Ultra-Real HD Dynamic Island'; " ^
+  "$sc1.Description = 'EyeDock v5.6 Ultra-Real HD Dynamic Island'; " ^
   "$sc1.Save(); " ^
   "$smDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\EyeDock'; " ^
   "if (-not (Test-Path $smDir)) { New-Item -ItemType Directory -Path $smDir | Out-Null }; " ^
@@ -78,10 +78,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$sc3.Save();"
 
 :: 5. Register in Windows 11 Installed Apps (Add/Remove Programs)
-echo [*] Registering EyeDock v5.5 in Windows Installed Apps...
+echo [*] Registering EyeDock v5.6 in Windows Installed Apps...
 set "UNINST_KEY=HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\EyeDock"
 reg add "%UNINST_KEY%" /v "DisplayName" /t REG_SZ /d "EyeDock" /f >nul
-reg add "%UNINST_KEY%" /v "DisplayVersion" /t REG_SZ /d "5.5" /f >nul
+reg add "%UNINST_KEY%" /v "DisplayVersion" /t REG_SZ /d "5.6" /f >nul
 reg add "%UNINST_KEY%" /v "Publisher" /t REG_SZ /d "EyeDock" /f >nul
 reg add "%UNINST_KEY%" /v "DisplayIcon" /t REG_SZ /d "%INSTALL_DIR%\eye_dock.ico" /f >nul
 reg add "%UNINST_KEY%" /v "InstallLocation" /t REG_SZ /d "%INSTALL_DIR%" /f >nul
@@ -100,7 +100,7 @@ if /I "%AUTOSTART%"=="Y" (
 
 :: 7. Launch EyeDock.exe immediately
 echo.
-echo [OK] EyeDock v5.5 installed successfully!
+echo [OK] EyeDock v5.6 installed successfully!
 echo [*] Launching EyeDock...
 start "" "%INSTALL_DIR%\EyeDock.exe"
 timeout /t 2 >nul

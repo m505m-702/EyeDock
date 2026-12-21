@@ -1,12 +1,12 @@
 <div align="center">
 
-# 👁️ EyeDock v5.5 — Ultra-Real HD Living Eyes & Dynamic Island
+# 👁️ EyeDock v5.6 — Ultra-Real HD Living Eyes & Dynamic Island
 
 **15 عيناً حية فائقة الواقعية والدقة وجزيرة ديناميكية ذكية لويندوز 10 و 11 — بدون بايثون وبدون أي مكتبات خارجية!**  
 *32-Bit Per-Pixel Alpha Floating Living Eye (2x Retina Supersampled) & Dynamic Island Hub — Native Windows `.exe`, Zero Dependencies.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0A84FF?style=for-the-badge&logo=windows)
-![Version](https://img.shields.io/badge/Release-v5.5%20Ultra--HD-30D158?style=for-the-badge)
+![Version](https://img.shields.io/badge/Release-v5.6%20Ultra--HD-30D158?style=for-the-badge)
 ![Living Eyes](https://img.shields.io/badge/Living%20Eyes-15%20HD%20Species-BF5AF2?style=for-the-badge)
 ![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.0%25-FF9F0A?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-F43F5E?style=for-the-badge)
@@ -35,7 +35,7 @@
   3. **💖 لطيفة كاواي (`cute`):** عين واسعة لامعة بقزحية كريستالية متدرجة، لمعان نجوم وقلب وردي صغير داخل العين، خدود وردية ناعمة، ورموش كثيفة مقوّسة.
   4. **🦅 صقر حر HD (`falcon`):** حاجب صقر جارح عضوي، حلقة جفن الصقر الذهبية المحبّبة (`Cere`)، وريش متعدد الطبقات مع حدقة صيّاد حادة.
   5. **💎 ألماسية بلورية (`diamond`):** قزحية هندسية من 16 وجهاً منشورياً متلألئاً مع تاج بلوري ورموش فضية ثلجية وحدقة نجمية.
-- **🔍 شاشة معاينة مكبّرة حية (`Macro HD Live Preview`):** داخل استوديو التخصيص لمشاهدة أدق تفاصيل العين المختارة مباشرة أثناء التبديل، بالإضافة إلى حجم العرض الجديد **`فائق HD ✦`**.
+- **🔍 شاشة معاينة مكبّرة حية (`Macro HD Live Preview`) و 6 أحجام مرنة:** داخل استوديو التخصيص (ومن قائمة الكليك يمين أو عبر `Ctrl + عجلة الماوس` فوق العين!) مع درجات تصغير إضافية **`أصغر ×2`** و**`أصغر ×1`** بتنعيم رباعي (`4x SSAA`) تحافظ على كامل الدقة دون حجب أي تبويبات، وصولاً إلى **`فائق HD ✦`**.
 
 ---
 

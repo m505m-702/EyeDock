@@ -1,4 +1,4 @@
-﻿// EyeDock v5.5 - Ultra-Real HD Living Eyes & Sovereign Dynamic Island Hub for Windows 10/11 (C# 5.0 / .NET 4.x)
+﻿// EyeDock v5.6 - Ultra-Real HD Living Eyes & Sovereign Dynamic Island Hub for Windows 10/11 (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v5.5 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x Supersampled Anatomical HD Eye Engine (Zero Jagged Edges!)
@@ -193,7 +193,7 @@ namespace EyeDock
         {
             if (string.IsNullOrEmpty(Shape)) Shape = "real_human";
             if (ColorArgb == 0) ColorArgb = Color.FromArgb(56, 168, 142).ToArgb();
-            if (EyeScale < 0.70f || EyeScale > 1.65f) EyeScale = 1.0f;
+            if (EyeScale < 0.36f || EyeScale > 1.65f) EyeScale = 1.0f;
             if (!InitializedV5)
             {
                 StealthIdle = false;
@@ -913,6 +913,7 @@ namespace EyeDock
         private Bitmap _finalBuffer;
         private int _bufW;
         private int _bufH;
+        private int _bufFactor;
 
         public Action<Graphics, RectangleF> RenderCallback;
 
@@ -954,15 +955,18 @@ namespace EyeDock
                 SetBounds(screenX, screenY, width, height);
             }
 
-            int ssW = width * 2;
-            int ssH = height * 2;
-            if (_ssBuffer == null || _finalBuffer == null || _bufW != width || _bufH != height)
+            // Automatically boost to 4x Supersampling (16x subpixel AA) on compact/micro sizes so details stay razor-sharp!
+            int ssFactor = width < 80 ? 4 : 2;
+            int ssW = width * ssFactor;
+            int ssH = height * ssFactor;
+            if (_ssBuffer == null || _finalBuffer == null || _bufW != width || _bufH != height || _bufFactor != ssFactor)
             {
                 DisposeBuffers();
                 _ssBuffer = new Bitmap(ssW, ssH, PixelFormat.Format32bppArgb);
                 _finalBuffer = new Bitmap(width, height, PixelFormat.Format32bppArgb);
                 _bufW = width;
                 _bufH = height;
+                _bufFactor = ssFactor;
             }
 
             // 1. Render at 2x Supersampled Retina HD Resolution
@@ -989,8 +993,10 @@ namespace EyeDock
                 gOut.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 gOut.CompositingQuality = CompositingQuality.HighQuality;
 
-                // Invisible alpha=3 hit-capsule ensures 100% reliable hover, click & file drag-drop
-                using (GraphicsPath hitPad = GraphicsHelper.CreateRoundedRect(4f, 3f, width - 8f, height - 6f, (height - 6f) * 0.48f))
+                // Invisible alpha=3 hit-capsule ensures 100% reliable hover, click & file drag-drop even at micro sizes
+                float padX = Math.Min(4f, width * 0.08f);
+                float padY = Math.Min(3f, height * 0.08f);
+                using (GraphicsPath hitPad = GraphicsHelper.CreateRoundedRect(padX, padY, Math.Max(4f, width - padX * 2f), Math.Max(4f, height - padY * 2f), Math.Max(2f, (height - padY * 2f) * 0.48f)))
                 using (SolidBrush hitBr = new SolidBrush(Color.FromArgb(3, 0, 0, 0)))
                 {
                     gOut.FillPath(hitBr, hitPad);
@@ -5243,11 +5249,21 @@ namespace EyeDock
         private const int DockW = 684;
         private const int BarH = 94;
         private const int PanelH = 454;
-        private const int CustomizeH = 260;
+        private const int CustomizeH = 294;
         private const int EyeCareBannerW = 420;
         private const int EyeCareBannerH = 34;
         private const int HotkeyIdPrimary = 0x5151;
         private const int HotkeyIdFallback = 0x5152;
+
+        private static readonly KeyValuePair<string, float>[] EyeScalePresets = new KeyValuePair<string, float>[]
+        {
+            new KeyValuePair<string, float>("أصغر ×2", 0.46f),
+            new KeyValuePair<string, float>("أصغر ×1", 0.62f),
+            new KeyValuePair<string, float>("صغير", 0.80f),
+            new KeyValuePair<string, float>("متوسط", 1.00f),
+            new KeyValuePair<string, float>("كبير", 1.22f),
+            new KeyValuePair<string, float>("فائق HD ✦", 1.45f)
+        };
 
         private static readonly Color ColTransparent = Color.FromArgb(1, 1, 1);
         private static readonly Color ColCard = Color.FromArgb(26, 26, 33);
@@ -5271,6 +5287,7 @@ namespace EyeDock
 
         private EyeOverlayForm _eyeOverlay;
         private SmoothPanel _studioMacroPreview;
+        private readonly List<PillButton> _studioSizeBtns = new List<PillButton>();
         private SmoothPanel _eyeCareBanner;
         private Label _eyeCareLabel;
         private SmoothPanel _barPanel;
@@ -5341,12 +5358,36 @@ namespace EyeDock
 
         private int CurrentEyeW
         {
-            get { return Math.Max(68, (int)Math.Round(BaseEyeW * _eyeSettings.EyeScale)); }
+            get { return Math.Max(34, (int)Math.Round(BaseEyeW * _eyeSettings.EyeScale)); }
         }
 
         private int CurrentEyeH
         {
-            get { return Math.Max(38, (int)Math.Round(BaseEyeH * _eyeSettings.EyeScale)); }
+            get { return Math.Max(19, (int)Math.Round(BaseEyeH * _eyeSettings.EyeScale)); }
+        }
+
+        private void ApplyEyeScale(float newScale)
+        {
+            float clamped = Math.Max(0.38f, Math.Min(1.55f, newScale));
+            _eyeSettings.EyeScale = (float)Math.Round(clamped, 2);
+            _store.SaveSettings(_eyeSettings);
+            RefreshStudioSizeButtons();
+            UpdateLayoutBounds();
+            RefreshEyeOverlay();
+        }
+
+        private void RefreshStudioSizeButtons()
+        {
+            for (int si = 0; si < _studioSizeBtns.Count; si++)
+            {
+                PillButton b = _studioSizeBtns[si];
+                float sv = (float)b.Tag;
+                bool act = Math.Abs(_eyeSettings.EyeScale - sv) < 0.05f;
+                b.FillColor = act ? Color.FromArgb(30, 58, 92) : ColPill;
+                b.BorderColor = act ? ColAccent : ColBorder;
+                b.TextColor = act ? Color.White : ColMuted;
+                b.Invalidate();
+            }
         }
 
         protected override CreateParams CreateParams
@@ -5366,7 +5407,7 @@ namespace EyeDock
             _monitor = new SystemMonitor();
             _eyeSettings = _store.LoadSettings();
 
-            Text = "EyeDock v5.5";
+            Text = "EyeDock v5.6";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -5462,7 +5503,7 @@ namespace EyeDock
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
             if (_trayIcon != null)
             {
-                _trayIcon.Text = string.Format("EyeDock v5.5 ({0} للبحث السريع)", _activeHotkeyLabel);
+                _trayIcon.Text = string.Format("EyeDock v5.6 ({0} للبحث السريع)", _activeHotkeyLabel);
             }
         }
 
@@ -5783,6 +5824,30 @@ namespace EyeDock
             _eyeMenu = new ContextMenuStrip();
             _eyeMenu.RightToLeft = RightToLeft.Yes;
             _eyeMenu.Items.Add("🎨 استوديو تخصيص العين والإعدادات", null, delegate { OpenCustomizePanel(); });
+
+            ToolStripMenuItem sizeSubMenu = new ToolStripMenuItem("📏 حجم العين (تصغير / تكبير)");
+            for (int si = 0; si < EyeScalePresets.Length; si++)
+            {
+                string sLabel = EyeScalePresets[si].Key;
+                float sVal = EyeScalePresets[si].Value;
+                ToolStripMenuItem sItem = new ToolStripMenuItem(sLabel);
+                sItem.Tag = sVal;
+                sItem.Click += delegate { ApplyEyeScale(sVal); };
+                sizeSubMenu.DropDownItems.Add(sItem);
+            }
+            _eyeMenu.Opening += delegate
+            {
+                for (int si = 0; si < sizeSubMenu.DropDownItems.Count; si++)
+                {
+                    ToolStripMenuItem mi = sizeSubMenu.DropDownItems[si] as ToolStripMenuItem;
+                    if (mi != null && mi.Tag is float)
+                    {
+                        mi.Checked = Math.Abs(_eyeSettings.EyeScale - (float)mi.Tag) < 0.05f;
+                    }
+                }
+            };
+            _eyeMenu.Items.Add(sizeSubMenu);
+
             _eyeMenu.Items.Add("🧲 فتح الرف السريع (Drop Shelf)", null, delegate { ExpandBar(); ShowCategory("shelf"); });
             _eyeMenu.Items.Add("📋 فتح الحافظة الذكية", null, delegate { ExpandBar(); ShowCategory("clipboard"); });
             _eyeMenu.Items.Add("👁️ استراحة راحة العين الآن (20 ثانية)", null, delegate { StartEyeCareBreak(); });
@@ -5881,7 +5946,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            _trayIcon.Text = "EyeDock v5.5 (Alt+Space للبحث السريع)";
+            _trayIcon.Text = "EyeDock v5.6 (Alt+Space للبحث السريع)";
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -5996,6 +6061,14 @@ namespace EyeDock
                 _dragGrabOffset = new Point(cur.X - er.X, cur.Y - er.Y);
                 RefreshEyeOverlay();
             };
+            _eyeOverlay.MouseWheel += delegate(object s, MouseEventArgs me)
+            {
+                if ((ModifierKeys & Keys.Control) != 0)
+                {
+                    float step = me.Delta > 0 ? 0.10f : -0.10f;
+                    ApplyEyeScale(_eyeSettings.EyeScale + step);
+                }
+            };
             _eyeOverlay.Show();
             RefreshEyeOverlay();
         }
@@ -6082,7 +6155,7 @@ namespace EyeDock
             _barPanel.Controls.Add(styleLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = "جاهز • EyeDock v5.5 HD";
+            _statusLabel.Text = "جاهز • EyeDock v5.6 HD";
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -6631,7 +6704,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(doneBtn);
 
             Label head = new Label();
-            head.Text = "🎨 استوديو العيون الحية فائقة الدقة (15 عيناً HD — v5.5)";
+            head.Text = "🎨 استوديو العيون الحية فائقة الدقة (15 عيناً HD — v5.6)";
             head.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
@@ -6704,20 +6777,29 @@ namespace EyeDock
             RefreshCustomizeSelection(shapesRow);
             _customizePanel.Controls.Add(shapesRow);
 
-            // Row: 10 Natural & Vibrant Color Swatches + Custom Color + 4 Eye Scale Pills (incl. Ultra HD)
+            // Row: 10 Natural & Vibrant Color Swatches + Custom Color Picker
             FlowLayoutPanel colorsRow = new FlowLayoutPanel();
             colorsRow.FlowDirection = FlowDirection.RightToLeft;
             colorsRow.WrapContents = false;
             colorsRow.BackColor = Color.Transparent;
-            colorsRow.Size = new Size(DockW - 28, 36);
-            colorsRow.Location = new Point(14, 142);
+            colorsRow.Size = new Size(DockW - 28, 34);
+            colorsRow.Location = new Point(14, 140);
+
+            Label colTitle = new Label();
+            colTitle.Text = "🎨 اللون:";
+            colTitle.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            colTitle.ForeColor = ColMuted;
+            colTitle.BackColor = Color.Transparent;
+            colTitle.AutoSize = true;
+            colTitle.Margin = new Padding(4, 7, 4, 0);
+            colorsRow.Controls.Add(colTitle);
 
             for (int i = 0; i < EyeRenderer.PresetColors.Length; i++)
             {
                 Color presetCol = EyeRenderer.PresetColors[i].Value;
                 SmoothPanel swatch = new SmoothPanel();
                 swatch.Size = new Size(25, 25);
-                swatch.Margin = new Padding(4, 5, 0, 0);
+                swatch.Margin = new Padding(4, 4, 0, 0);
                 swatch.BackColor = Color.Transparent;
                 swatch.Cursor = Cursors.Hand;
                 swatch.Paint += delegate(object s, PaintEventArgs e)
@@ -6751,8 +6833,8 @@ namespace EyeDock
             PillButton customBtn = new PillButton();
             customBtn.Text = "لون مخصص...";
             customBtn.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
-            customBtn.Size = new Size(80, 26);
-            customBtn.Margin = new Padding(6, 5, 0, 0);
+            customBtn.Size = new Size(86, 25);
+            customBtn.Margin = new Padding(6, 4, 0, 0);
             customBtn.CornerRadius = 10;
             customBtn.Click += delegate
             {
@@ -6773,51 +6855,62 @@ namespace EyeDock
                 }
             };
             colorsRow.Controls.Add(customBtn);
+            _customizePanel.Controls.Add(colorsRow);
 
-            KeyValuePair<string, float>[] sizes = new KeyValuePair<string, float>[]
+            // Dedicated Row: 6 Crisp Eye Size Presets (incl. 2x Smaller & 1x Smaller with 4x SSAA!) + Fine Step [-]/[+]
+            FlowLayoutPanel sizesRow = new FlowLayoutPanel();
+            sizesRow.FlowDirection = FlowDirection.RightToLeft;
+            sizesRow.WrapContents = false;
+            sizesRow.BackColor = Color.Transparent;
+            sizesRow.Size = new Size(DockW - 28, 34);
+            sizesRow.Location = new Point(14, 178);
+
+            Label szTitle = new Label();
+            szTitle.Text = "📏 حجم العين:";
+            szTitle.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            szTitle.ForeColor = ColMuted;
+            szTitle.BackColor = Color.Transparent;
+            szTitle.AutoSize = true;
+            szTitle.Margin = new Padding(4, 6, 4, 0);
+            sizesRow.Controls.Add(szTitle);
+
+            _studioSizeBtns.Clear();
+            for (int si = 0; si < EyeScalePresets.Length; si++)
             {
-                new KeyValuePair<string, float>("صغير", 0.82f),
-                new KeyValuePair<string, float>("متوسط", 1.0f),
-                new KeyValuePair<string, float>("كبير", 1.22f),
-                new KeyValuePair<string, float>("فائق HD ✦", 1.45f)
-            };
-            List<PillButton> sizeBtns = new List<PillButton>();
-            Action refreshSizes = delegate
-            {
-                for (int si = 0; si < sizeBtns.Count; si++)
-                {
-                    float sv = (float)sizeBtns[si].Tag;
-                    bool act = Math.Abs(_eyeSettings.EyeScale - sv) < 0.08f;
-                    sizeBtns[si].FillColor = act ? Color.FromArgb(30, 58, 92) : ColPill;
-                    sizeBtns[si].BorderColor = act ? ColAccent : ColBorder;
-                    sizeBtns[si].TextColor = act ? Color.White : ColMuted;
-                    sizeBtns[si].Invalidate();
-                }
-            };
-            for (int si = 0; si < sizes.Length; si++)
-            {
-                float targetScale = sizes[si].Value;
+                float targetScale = EyeScalePresets[si].Value;
                 PillButton sb = new PillButton();
-                sb.Text = sizes[si].Key;
-                sb.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
-                int sw = TextRenderer.MeasureText(sizes[si].Key, sb.Font).Width + 14;
+                sb.Text = EyeScalePresets[si].Key;
+                sb.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
+                int sw = TextRenderer.MeasureText(EyeScalePresets[si].Key, sb.Font).Width + 16;
                 sb.Size = new Size(sw, 26);
-                sb.Margin = new Padding(4, 5, 0, 0);
+                sb.Margin = new Padding(4, 3, 0, 0);
                 sb.CornerRadius = 10;
                 sb.Tag = targetScale;
-                sb.Click += delegate
-                {
-                    _eyeSettings.EyeScale = targetScale;
-                    _store.SaveSettings(_eyeSettings);
-                    refreshSizes();
-                    UpdateLayoutBounds();
-                    RefreshEyeOverlay();
-                };
-                sizeBtns.Add(sb);
-                colorsRow.Controls.Add(sb);
+                sb.Click += delegate { ApplyEyeScale(targetScale); };
+                _studioSizeBtns.Add(sb);
+                sizesRow.Controls.Add(sb);
             }
-            refreshSizes();
-            _customizePanel.Controls.Add(colorsRow);
+
+            PillButton minusBtn = new PillButton();
+            minusBtn.Text = "−";
+            minusBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            minusBtn.Size = new Size(28, 26);
+            minusBtn.Margin = new Padding(8, 3, 0, 0);
+            minusBtn.CornerRadius = 10;
+            minusBtn.Click += delegate { ApplyEyeScale(_eyeSettings.EyeScale - 0.08f); };
+            sizesRow.Controls.Add(minusBtn);
+
+            PillButton plusBtn = new PillButton();
+            plusBtn.Text = "+";
+            plusBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            plusBtn.Size = new Size(28, 26);
+            plusBtn.Margin = new Padding(3, 3, 0, 0);
+            plusBtn.CornerRadius = 10;
+            plusBtn.Click += delegate { ApplyEyeScale(_eyeSettings.EyeScale + 0.08f); };
+            sizesRow.Controls.Add(plusBtn);
+
+            RefreshStudioSizeButtons();
+            _customizePanel.Controls.Add(sizesRow);
 
             // Row: Exclusive Power Toggles (Ghost Stealth, 20-20-20 Eye Care, Clipboard Vault, Run at Windows Startup)
             FlowLayoutPanel togglesRow = new FlowLayoutPanel();
@@ -6825,7 +6918,7 @@ namespace EyeDock
             togglesRow.WrapContents = false;
             togglesRow.BackColor = Color.Transparent;
             togglesRow.Size = new Size(DockW - 28, 34);
-            togglesRow.Location = new Point(14, 184);
+            togglesRow.Location = new Point(14, 218);
 
             PillButton stealthBtn = CreateTogglePill(
                 "👻 شفافية الهدوء",
@@ -6886,7 +6979,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(togglesRow);
 
             Label tip = new Label();
-            tip.Text = "5 عيون جديدة فائقة الدقة: بشرية حقيقية • مرعبة دموية • لطيفة • صقر حر • ألماسية  |  حجم (فائق HD) يبرز أدق التفاصيل";
+            tip.Text = "أحجام متعددة من (أصغر ×2) حتى (فائق HD) بدقة 4x SSAA  •  أو اضغط Ctrl + عجلة الماوس فوق العين للتصغير والتكبير السريع";
             tip.Font = new Font("Segoe UI", 7.9f, FontStyle.Regular);
             tip.ForeColor = ColMuted;
             tip.BackColor = Color.Transparent;
@@ -7885,7 +7978,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v5.5", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v5.6", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
