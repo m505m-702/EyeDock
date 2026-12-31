@@ -1,6 +1,6 @@
 <div align="center">
 
-# 👁️ EyeDock v7.0 — 22 Living Eyes HD + 34 Interactive 3D Heads (AR/EN + Quick Notes)
+# 👁️ EyeDock v7.1 — 22 Living Eyes + 34 Heads w/ Live Moving Pupils, Blinking & Sleep Eyelids
 
 **قائمتان مستقلتان: 22 عيناً حية (مفردة أو زوج متناسق) + 34 رأساً ثلاثي الأبعاد بحركة فريدة لكل رأس وتفاعل حي مع الماوس، ووضع نوم بعد 15 ثانية خمول (`Zzz`)، ولسان ثعبان مشقوق يخرج عند النقر!**  
 *32-Bit Per-Pixel Alpha Floating Living Eyes (22) & Interactive 3D Heads (34) with unique motion patterns, 15s inactivity sleep mode, Snake forked tongue on click, Bilingual AR/EN UI & Quick Notes — Single-file Native Windows `.exe`, Zero Dependencies.*
@@ -35,7 +35,16 @@
 
 ---
 
-## 🌟 ما الجديد في تحديث `v7.0`؟ | What's New in v7.0?
+## 🌟 ما الجديد في تحديث `v7.1`؟ | What's New in v7.1?
+
+- **👁️ عيون حية تفاعلية لجميع الـ 34 رأساً والـ 22 عيناً:**
+  - **تتبّع حي للماوس بالبؤبؤ واللمعة:** عيون كل رأس ثلاثي الأبعاد تتحرك وتتابع مؤشر الماوس بسلاسة (والجماجم بنور شبحي يتابع المؤشر!).
+  - **رمش طبيعي (تتسكر وتفتح):** رمش دوري تلقائي أثناء اليقظة وإغلاق سريع عند النقر.
+  - **نوم حقيقي بعد 15 ثانية خمول:** جفون ثلاثية الأبعاد بلون فراء/جلد كل حيوان تنسدل تدريجياً وتنغلق تماماً بابتسامة ناعمة مع فقاعات **`z z Z`**، وتُفتح العيون فوراً عند تحريك الماوس — ويشمل ذلك أيضاً قائمة الـ **22 عيناً**!
+
+---
+
+## ✨ أبرز ما في تحديث `v7.0` | Highlights from v7.0
 
 - **🐾 قسمان مستقلان داخل الاستوديو: `👁 Eyes (22)` & `🐾 Heads (34)`:**
   - **22 Living Eyes:** All previous anime, realistic, fantasy, and sci-fi eyes with Single/Paired mode and full iris recoloring.

@@ -1,4 +1,4 @@
-﻿EyeDock v7.0 - 22 Living Eyes + 34 Interactive 3D Heads (AR/EN + Notes + CPU)
+﻿EyeDock v7.1 - 22 Living Eyes + 34 Heads w/ Live Moving Pupils, Blinking & Sleep Eyelids
 ============================================================================
 
 طريقة التثبيت أو التحديث السريع (لا تحتاج بايثون ولا إنترنت):

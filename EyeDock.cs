@@ -1,4 +1,4 @@
-﻿// EyeDock v7.0 - 22 Living Eyes HD + 34 Interactive 3D Heads (Unique Motion, 15s Sleep, Snake Tongue) (C# 5.0 / .NET 4.x)
+﻿// EyeDock v7.1 - 22 Living Eyes + 34 Heads w/ Live Moving Pupils, Blinking & Sleep Eyelids (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -1244,6 +1244,59 @@ namespace EyeDock
         private static readonly object CacheLock = new object();
         private static readonly Dictionary<string, Bitmap> SpriteCache = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
 
+        private struct HeadEyeSpec
+        {
+            public float LX, RX, EY, ERX, ERY;
+            public Color Lid;
+            public bool IsSkull;
+
+            public HeadEyeSpec(float lx, float rx, float ey, float erx, float ery, int r, int g, int b, bool isSkull)
+            {
+                LX = lx; RX = rx; EY = ey; ERX = erx; ERY = ery;
+                Lid = Color.FromArgb(255, r, g, b);
+                IsSkull = isSkull;
+            }
+        }
+
+        // Exact pixel-verified eye socket coordinates (160x160 sprite space) + sampled fur/skin eyelid colors for all 34 heads!
+        private static readonly Dictionary<string, HeadEyeSpec> EyeSpecs = new Dictionary<string, HeadEyeSpec>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "fox",           new HeadEyeSpec(56.5f, 103.5f, 91.5f, 11.5f, 10.8f, 198, 98, 42, false) },
+            { "raccoon",       new HeadEyeSpec(54.5f, 105.5f, 84.5f, 10.5f, 10.0f, 40, 38, 40, false) },
+            { "moose",         new HeadEyeSpec(65.5f, 97.5f,  81.5f, 7.6f,  9.2f,  118, 76, 46, false) },
+            { "squirrel",      new HeadEyeSpec(55.9f, 104.1f, 91.2f, 8.8f,  11.5f, 217, 171, 130, false) },
+            { "wolf",          new HeadEyeSpec(60.0f, 100.0f, 77.5f, 9.0f,  7.6f,  156, 152, 146, false) },
+            { "polar_bear",    new HeadEyeSpec(56.1f, 103.9f, 68.1f, 7.5f,  7.5f,  220, 212, 198, false) },
+            { "deer",          new HeadEyeSpec(58.0f, 102.0f, 92.9f, 11.2f, 10.6f, 208, 164, 127, false) },
+            { "badger",        new HeadEyeSpec(56.0f, 104.0f, 79.0f, 9.5f,  9.5f,  36, 34, 34, false) },
+            { "monkey",        new HeadEyeSpec(62.6f, 97.4f,  72.6f, 7.8f,  6.8f,  144, 84, 56, false) },
+            { "cow",           new HeadEyeSpec(60.5f, 99.5f,  79.5f, 8.5f,  10.0f, 144, 84, 52, false) },
+            { "skunk",         new HeadEyeSpec(56.5f, 103.5f, 83.0f, 10.0f, 9.5f,  34, 34, 38, false) },
+            { "rabbit",        new HeadEyeSpec(62.0f, 98.0f,  104.0f,8.2f,  10.0f, 198, 188, 180, false) },
+            { "sheep",         new HeadEyeSpec(60.6f, 99.4f,  82.3f, 8.9f,  7.8f,  218, 204, 190, false) },
+            { "pig",           new HeadEyeSpec(58.3f, 101.7f, 76.6f, 6.8f,  6.8f,  234, 160, 152, false) },
+            { "dog",           new HeadEyeSpec(59.5f, 100.5f, 76.0f, 9.5f,  9.2f,  166, 102, 54, false) },
+            { "duck",          new HeadEyeSpec(52.6f, 107.4f, 77.4f, 9.5f,  11.8f, 232, 218, 164, false) },
+            { "falcon",        new HeadEyeSpec(54.0f, 106.0f, 64.5f, 10.2f, 8.5f,  124, 90, 62, false) },
+            { "lion",          new HeadEyeSpec(61.9f, 98.1f,  77.2f, 7.8f,  8.3f,  192, 130, 62, false) },
+            { "tiger",         new HeadEyeSpec(55.0f, 105.0f, 72.5f, 10.2f, 9.2f,  222, 148, 72, false) },
+            { "parrot",        new HeadEyeSpec(51.0f, 109.0f, 64.5f, 7.6f,  8.0f,  226, 212, 196, false) },
+            { "pigeon",        new HeadEyeSpec(54.8f, 105.2f, 51.7f, 6.6f,  8.4f,  119, 118, 139, false) },
+            { "cat",           new HeadEyeSpec(53.5f, 106.5f, 89.0f, 13.0f, 12.0f, 214, 162, 106, false) },
+            { "hamster",       new HeadEyeSpec(55.1f, 104.9f, 70.1f, 8.9f,  10.3f, 215, 149, 85, false) },
+            { "panda",         new HeadEyeSpec(54.0f, 106.0f, 82.0f, 9.5f,  9.5f,  34, 34, 38, false) },
+            { "snake",         new HeadEyeSpec(48.0f, 112.0f, 50.5f, 11.5f, 15.8f, 116, 160, 58, false) },
+            { "crocodile",     new HeadEyeSpec(56.5f, 103.5f, 53.0f, 8.5f,  11.5f, 108, 134, 56, false) },
+            { "cockatiel",     new HeadEyeSpec(55.0f, 105.0f, 87.8f, 6.5f,  7.5f,  238, 232, 192, false) },
+            { "shark",         new HeadEyeSpec(55.2f, 104.8f, 73.5f, 7.2f,  9.6f,  116, 150, 169, false) },
+            { "elephant",      new HeadEyeSpec(61.7f, 98.3f,  79.8f, 6.5f,  6.5f,  160, 151, 143, false) },
+            { "horse",         new HeadEyeSpec(63.0f, 111.0f, 71.0f, 8.4f,  10.8f, 162, 100, 62, false) },
+            { "happy_fox",     new HeadEyeSpec(57.0f, 103.0f, 90.0f, 11.0f, 10.5f, 202, 92, 36, false) },
+            { "skull",         new HeadEyeSpec(60.5f, 99.5f,  70.0f, 13.0f, 10.5f, 224, 206, 174, true) },
+            { "cracked_skull", new HeadEyeSpec(58.5f, 101.5f, 73.0f, 14.0f, 12.0f, 200, 182, 154, true) },
+            { "raven",         new HeadEyeSpec(59.0f, 101.0f, 61.0f, 8.0f,  8.5f,  38, 40, 46, false) }
+        };
+
         public static readonly HeadMeta[] Heads = new HeadMeta[]
         {
             // Row 1 (7 heads)
@@ -1354,6 +1407,7 @@ namespace EyeDock
             string headKey,
             float lookX,
             float lookY,
+            float blinkAmount,
             float phase,
             float sleepBlend,
             float clickBounce,
@@ -1559,6 +1613,14 @@ namespace EyeDock
                     g.DrawImage(sprite, dst);
                 }
 
+                // Live Cursor-Tracking Pupils, Natural Blinking & Heavy Sleeping Closed Eyelids!
+                HeadEyeSpec eyeSpec;
+                if (EyeSpecs.TryGetValue(meta.Key, out eyeSpec))
+                {
+                    float eyeClose = ComputeHeadEyeClose(blinkAmount, sleepBlend, phase);
+                    DrawLivingHeadEyes(g, dst, eyeSpec, effLookX, effLookY, eyeClose, sleepBlend, phase);
+                }
+
                 // SNAKE SIGNATURE: Animated Forked Crimson Tongue on Mouse Click!
                 if (meta.Key == "snake" && tongueProgress > 0.001f && tongueProgress < 1.0f)
                 {
@@ -1574,6 +1636,191 @@ namespace EyeDock
             if (sleepBlend > 0.15f)
             {
                 DrawSleepZzz(g, cx + headSize * 0.22f, cy - headSize * 0.30f, unit, phase, sleepBlend);
+            }
+        }
+
+        private static float ComputeHeadEyeClose(float blinkAmount, float sleepBlend, float phase)
+        {
+            float sleepy = 0f;
+            if (sleepBlend > 0.02f)
+            {
+                // Drowsy ramp to full peaceful sleep close, with subtle occasional lazy lid flutter!
+                sleepy = Math.Min(1.0f, sleepBlend * 1.18f);
+                if (sleepBlend > 0.85f)
+                {
+                    double rem = Math.Sin(phase * 0.32);
+                    if (rem > 0.96) sleepy = 0.78f;
+                }
+            }
+            return Math.Max(0f, Math.Min(1f, Math.Max(blinkAmount, sleepy)));
+        }
+
+        private static void DrawLivingHeadEyes(
+            Graphics g, RectangleF dst, HeadEyeSpec spec,
+            float lookX, float lookY, float eyeClose, float sleepBlend, float phase)
+        {
+            float sx = dst.Width / 160f;
+            float sy = dst.Height / 160f;
+            float[] exs = new float[] { spec.LX, spec.RX };
+
+            Color lidLight = ControlPaint.Light(spec.Lid, 0.28f);
+            Color lidMid = spec.Lid;
+            Color lidDark = ControlPaint.Dark(spec.Lid, 0.28f);
+            Color lashInk = Color.FromArgb(235, Math.Max(8, spec.Lid.R / 5), Math.Max(8, spec.Lid.G / 5), Math.Max(8, spec.Lid.B / 5));
+
+            for (int i = 0; i < 2; i++)
+            {
+                float ex = dst.X + exs[i] * sx;
+                float ey = dst.Y + spec.EY * sy;
+                float erx = spec.ERX * sx;
+                float ery = spec.ERY * sy;
+                float ew = erx * 2f;
+                float eh = ery * 2f;
+
+                if (erx < 1.5f || ery < 1.5f) continue;
+
+                GraphicsState eyeState = g.Save();
+                try
+                {
+                    using (GraphicsPath eyePath = new GraphicsPath())
+                    {
+                        eyePath.AddEllipse(ex - erx, ey - ery, ew, eh);
+                        g.SetClip(eyePath, CombineMode.Intersect);
+
+                        // 1. Live Cursor-Tracking Glossy Pupils (or eerie spectral skull orbs!)
+                        if (eyeClose < 0.88f)
+                        {
+                            float px = ex + lookX * erx * 0.42f;
+                            float py = ey + lookY * ery * 0.36f;
+
+                            if (spec.IsSkull)
+                            {
+                                float orbAlpha = (1f - sleepBlend) * (1f - eyeClose);
+                                if (orbAlpha > 0.05f)
+                                {
+                                    float or = Math.Max(2f, erx * 0.42f);
+                                    using (GraphicsPath op = new GraphicsPath())
+                                    {
+                                        op.AddEllipse(px - or * 1.4f, py - or * 1.4f, or * 2.8f, or * 2.8f);
+                                        using (PathGradientBrush og = new PathGradientBrush(op))
+                                        {
+                                            og.CenterColor = Color.FromArgb((int)(225 * orbAlpha), 145, 245, 255);
+                                            og.SurroundColors = new Color[] { Color.FromArgb(0, 40, 180, 225) };
+                                            g.FillPath(og, op);
+                                        }
+                                    }
+                                    using (SolidBrush core = new SolidBrush(Color.FromArgb((int)(245 * orbAlpha), 240, 255, 255)))
+                                    {
+                                        g.FillEllipse(core, px - or * 0.48f, py - or * 0.48f, or * 0.96f, or * 0.96f);
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                // Gently darken eye core to replace static baked catchlight when gaze shifts
+                                float irisDim = 0.60f + 0.25f * Math.Min(1f, (float)Math.Sqrt(lookX * lookX + lookY * lookY));
+                                using (PathGradientBrush veil = new PathGradientBrush(eyePath))
+                                {
+                                    veil.CenterColor = Color.FromArgb((int)(185 * irisDim), 10, 8, 12);
+                                    veil.SurroundColors = new Color[] { Color.FromArgb((int)(25 * irisDim), 10, 8, 12) };
+                                    g.FillPath(veil, eyePath);
+                                }
+
+                                // Smooth glossy 3D dark pupil shifting toward mouse cursor
+                                float prX = erx * 0.56f;
+                                float prY = ery * 0.58f;
+                                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(245, 12, 10, 14)))
+                                {
+                                    g.FillEllipse(pBr, px - prX, py - prY, prX * 2f, prY * 2f);
+                                }
+
+                                // Crisp primary & secondary moving specular catchlights!
+                                float gx1 = px - prX * 0.34f;
+                                float gy1 = py - prY * 0.38f;
+                                float gr1 = Math.Max(1.0f, erx * 0.27f);
+                                float gr2 = Math.Max(0.6f, erx * 0.13f);
+                                using (SolidBrush hi = new SolidBrush(Color.FromArgb(250, 255, 255, 255)))
+                                using (SolidBrush hi2 = new SolidBrush(Color.FromArgb(150, 218, 240, 255)))
+                                {
+                                    g.FillEllipse(hi, gx1 - gr1, gy1 - gr1, gr1 * 2f, gr1 * 2f);
+                                    g.FillEllipse(hi2, px + prX * 0.28f - gr2, py + prY * 0.32f - gr2, gr2 * 2f, gr2 * 2f);
+                                }
+                            }
+                        }
+
+                        // 2. Smooth 3D Upper (and cozy lower) Eyelid Closing for Blinking & 15s Sleep!
+                        // (For skulls, the spectral glowing orbs simply dim out into dark hollow sockets!)
+                        if (eyeClose > 0.02f && !spec.IsSkull)
+                        {
+                            float upperH = (eh + 3f) * Math.Min(1f, eyeClose * 0.92f + 0.08f * eyeClose);
+                            float lowerH = eh * 0.22f * eyeClose;
+
+                            // Upper lid descending from top of eye socket with soft 3D spherical fur shading
+                            using (GraphicsPath uLid = new GraphicsPath())
+                            {
+                                float lidBot = ey - ery - 1f + upperH;
+                                float curveDrop = Math.Min(ery * 0.45f, ery * 0.35f * eyeClose);
+                                uLid.AddRectangle(new RectangleF(ex - erx - 2f, ey - ery - 3f, ew + 4f, Math.Max(0f, upperH + 2f - curveDrop)));
+                                uLid.AddEllipse(ex - erx - 2f, lidBot - curveDrop * 1.4f, ew + 4f, Math.Max(2f, curveDrop * 2.2f));
+                                using (LinearGradientBrush lBr = new LinearGradientBrush(
+                                    new PointF(ex, ey - ery - 2f), new PointF(ex, Math.Max(ey - ery + 2f, lidBot + 1f)),
+                                    lidLight, lidDark))
+                                {
+                                    ColorBlend cb = new ColorBlend(3);
+                                    cb.Colors = new Color[] { lidDark, lidMid, lidDark };
+                                    cb.Positions = new float[] { 0f, 0.52f, 1f };
+                                    lBr.InterpolationColors = cb;
+                                    g.FillPath(lBr, uLid);
+                                }
+                            }
+
+                            // Lower lid subtly rising when squinting/sleeping
+                            if (lowerH > 0.6f)
+                            {
+                                using (SolidBrush lowBr = new SolidBrush(ControlPaint.Dark(lidMid, 0.08f)))
+                                {
+                                    g.FillRectangle(lowBr, ex - erx - 2f, ey + ery - lowerH, ew + 4f, lowerH + 3f);
+                                }
+                            }
+
+                            // Soft vignette shadow around eye socket rim so closed lids blend seamlessly into surrounding fur!
+                            using (Pen rimShadow = new Pen(Color.FromArgb((int)(105 * eyeClose), lidDark.R, lidDark.G, lidDark.B), Math.Max(1.2f, erx * 0.18f)))
+                            {
+                                g.DrawPath(rimShadow, eyePath);
+                            }
+
+                            // Crisp curved closing-lash seam line (peaceful sleeping smile curve when shut!)
+                            float arcY = ey - ery + upperH * 0.86f;
+                            float penW = Math.Max(1.0f, Math.Min(2.4f, erx * 0.17f));
+                            using (Pen lashPen = new Pen(lashInk, penW))
+                            {
+                                lashPen.StartCap = LineCap.Round;
+                                lashPen.EndCap = LineCap.Round;
+                                if (eyeClose >= 0.72f)
+                                {
+                                    float cyClosed = ey + ery * 0.16f;
+                                    g.DrawBezier(lashPen,
+                                        ex - erx * 0.80f, cyClosed - ery * 0.12f,
+                                        ex - erx * 0.30f, cyClosed + ery * 0.32f,
+                                        ex + erx * 0.30f, cyClosed + ery * 0.32f,
+                                        ex + erx * 0.80f, cyClosed - ery * 0.12f);
+                                }
+                                else
+                                {
+                                    g.DrawBezier(lashPen,
+                                        ex - erx * 0.88f, arcY - ery * 0.08f,
+                                        ex - erx * 0.30f, arcY + ery * 0.22f,
+                                        ex + erx * 0.30f, arcY + ery * 0.22f,
+                                        ex + erx * 0.88f, arcY - ery * 0.08f);
+                                }
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    g.Restore(eyeState);
+                }
             }
         }
 
@@ -1623,7 +1870,7 @@ namespace EyeDock
             }
         }
 
-        private static void DrawSleepZzz(Graphics g, float startX, float startY, float unit, float phase, float sleepBlend)
+        public static void DrawSleepZzz(Graphics g, float startX, float startY, float unit, float phase, float sleepBlend)
         {
             string[] letters = new string[] { "z", "z", "Z" };
             float[] baseSizes = new float[] { 7.5f, 9.8f, 12.6f };
@@ -7350,7 +7597,7 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v7.0 Bilingual Eyes & 34 Interactive 3D Heads Form
+    // Main Living EyeDock v7.1 Bilingual Eyes & 34 Interactive 3D Heads Form
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
@@ -7800,20 +8047,20 @@ namespace EyeDock
             {
                 if (_monitor.LastPauseWasGame)
                 {
-                    SetTrayText(L10n.T("EyeDock v7.0 (متوقف: وضع اللعب)", "EyeDock v7.0 (Paused: Game Mode)"));
+                    SetTrayText(L10n.T("EyeDock v7.1 (متوقف: وضع اللعب)", "EyeDock v7.1 (Paused: Game Mode)"));
                 }
                 else if (_monitor.LastPauseWasCpu)
                 {
-                    SetTrayText(string.Format(L10n.T("EyeDock v7.0 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v7.0 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
+                    SetTrayText(string.Format(L10n.T("EyeDock v7.1 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v7.1 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
                 }
                 else
                 {
-                    SetTrayText(L10n.T("EyeDock v7.0 (متوقف مؤقتاً)", "EyeDock v7.0 (Paused)"));
+                    SetTrayText(L10n.T("EyeDock v7.1 (متوقف مؤقتاً)", "EyeDock v7.1 (Paused)"));
                 }
             }
             else
             {
-                SetTrayText(string.Format("EyeDock v7.0 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                SetTrayText(string.Format("EyeDock v7.1 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
                 if (!_store.IsScanning && _statusLabel != null)
                 {
                     if (_eyeSettings.CpuGuardEnabled)
@@ -7870,7 +8117,7 @@ namespace EyeDock
             L10n.SetLanguage(_eyeSettings.Language);
             SyncMonitorSettings();
 
-            Text = "EyeDock v7.0";
+            Text = "EyeDock v7.1";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -7964,7 +8211,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            SetTrayText(string.Format(L10n.T("EyeDock v7.0 ({0} للبحث السريع)", "EyeDock v7.0 ({0} quick search)"), _activeHotkeyLabel));
+            SetTrayText(string.Format(L10n.T("EyeDock v7.1 ({0} للبحث السريع)", "EyeDock v7.1 ({0} quick search)"), _activeHotkeyLabel));
 
             // Safely reopen Studio or active category AFTER window handle exists (fixes BeginInvoke crash on language switch!)
             if (!_didReopenOnStart && (_reopenStudioOnStart || !string.IsNullOrEmpty(_reopenCategoryOnStart)))
@@ -8552,7 +8799,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            SetTrayText(L10n.T("EyeDock v7.0 (Alt+Space للبحث السريع)", "EyeDock v7.0 (Alt+Space quick search)"));
+            SetTrayText(L10n.T("EyeDock v7.1 (Alt+Space للبحث السريع)", "EyeDock v7.1 (Alt+Space quick search)"));
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -8637,21 +8884,27 @@ namespace EyeDock
                 {
                     HeadRenderer.DrawHead(
                         g, rect, _eyeSettings.HeadShape,
-                        _lookX, _lookY, _headPhase, _sleepBlend,
+                        _lookX, _lookY, _blinkAmount, _headPhase, _sleepBlend,
                         _headClickBounce, _wakeBounce, _snakeTongueProg,
                         _eyeHovered, _eyeHoldProgress, _isDraggingEye, _isDropHovering);
                 }
                 else
                 {
                     Color iris = _eyeCareBreakActive ? Color.FromArgb(48, 209, 88) : Color.FromArgb(_eyeSettings.ColorArgb);
+                    float effBlink = Math.Max(_blinkAmount, _sleepBlend);
                     EyeRenderer.DrawEyeOrPair(
                         g,
                         rect,
                         _eyeSettings.Shape,
                         iris,
-                        _lookX, _lookY, _blinkAmount, _eyeHovered, _eyeGlowPhase,
+                        _lookX, _lookY, effBlink, _eyeHovered, _eyeGlowPhase,
                         _eyeHoldProgress, _isDraggingEye, _isDropHovering,
                         _eyeSettings.EyeCount);
+                    if (_sleepBlend > 0.15f)
+                    {
+                        float u = Math.Min(rect.Width, rect.Height) / 56f;
+                        HeadRenderer.DrawSleepZzz(g, rect.X + rect.Width * 0.72f, rect.Y + rect.Height * 0.28f, u, _headPhase, _sleepBlend);
+                    }
                 }
             };
             _eyeOverlay.MouseEnter += delegate
@@ -8786,7 +9039,7 @@ namespace EyeDock
             _barPanel.Controls.Add(langLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = L10n.T("جاهز • EyeDock v7.0 HD", "Ready • EyeDock v7.0 HD");
+            _statusLabel.Text = L10n.T("جاهز • EyeDock v7.1 HD", "Ready • EyeDock v7.1 HD");
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -9602,7 +9855,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(eyesTabBtn);
 
             Label head = new Label();
-            head.Text = L10n.T("🎨 استوديو العيون والرؤوس الحية — v7.0", "🎨 Living Eyes & 3D Heads Studio — v7.0");
+            head.Text = L10n.T("🎨 استوديو العيون والرؤوس الحية — v7.1", "🎨 Living Eyes & 3D Heads Studio — v7.1");
             head.Font = new Font("Segoe UI", 9.6f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
@@ -9632,18 +9885,19 @@ namespace EyeDock
                         g,
                         new RectangleF(6f, 6f, _studioMacroPreview.Width - 12f, _studioMacroPreview.Height - 28f),
                         _eyeSettings.HeadShape,
-                        _lookX, _lookY, _headPhase, _sleepBlend,
+                        _lookX, _lookY, _blinkAmount, _headPhase, _sleepBlend,
                         _headClickBounce, _wakeBounce, _snakeTongueProg,
                         true, 0f, false, false);
                 }
                 else
                 {
+                    float effBlink = Math.Max(_blinkAmount, _sleepBlend);
                     EyeRenderer.DrawEyeOrPair(
                         g,
                         new RectangleF(4f, 6f, _studioMacroPreview.Width - 8f, _studioMacroPreview.Height - 26f),
                         _eyeSettings.Shape,
                         accent,
-                        _lookX, _lookY, _blinkAmount, true, _eyeGlowPhase,
+                        _lookX, _lookY, effBlink, true, _eyeGlowPhase,
                         0f, false, false,
                         _eyeSettings.EyeCount);
                 }
@@ -10513,7 +10767,7 @@ namespace EyeDock
             float prevPhase = _eyeGlowPhase;
             _eyeGlowPhase += (_tickTimer.Interval > 40) ? 0.14f : 0.055f;
             if (_eyeGlowPhase > 6.28318f) _eyeGlowPhase -= 6.28318f;
-            if (IsHeadMode || (EyeRenderer.HasAmbientAnimation(_eyeSettings.Shape) && Math.Abs(_eyeGlowPhase - prevPhase) > 0.01f))
+            if (IsHeadMode || _sleepBlend > 0.05f || (EyeRenderer.HasAmbientAnimation(_eyeSettings.Shape) && Math.Abs(_eyeGlowPhase - prevPhase) > 0.01f))
             {
                 eyeNeedsRedraw = true;
             }
@@ -11173,7 +11427,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v7.0", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v7.1", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
