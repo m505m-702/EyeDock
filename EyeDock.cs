@@ -1,4 +1,4 @@
-﻿// EyeDock v6.0 - 22 Ultra-Real & Anime HD Living Eyes + Sovereign Dynamic Island Hub (C# 5.0 / .NET 4.x)
+﻿// EyeDock v6.1 - 22 Ultra-Real & Anime HD Living Eyes + Dynamic CPU Guard + Dynamic Island Hub (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -174,6 +174,15 @@ namespace EyeDock
         [DataMember]
         public bool InitializedV5;
 
+        [DataMember]
+        public bool CpuGuardEnabled;
+
+        [DataMember]
+        public int CpuPauseThreshold;
+
+        [DataMember]
+        public bool InitializedCpuV61;
+
         public EyeSettings()
         {
             Shape = "real_human";
@@ -187,6 +196,9 @@ namespace EyeDock
             EyeCareMinutes = 20;
             ClipboardEnabled = true;
             InitializedV5 = true;
+            CpuGuardEnabled = true;
+            CpuPauseThreshold = 30;
+            InitializedCpuV61 = true;
         }
 
         public void Normalize()
@@ -202,6 +214,13 @@ namespace EyeDock
                 ClipboardEnabled = true;
                 InitializedV5 = true;
             }
+            if (!InitializedCpuV61)
+            {
+                CpuGuardEnabled = true;
+                CpuPauseThreshold = 30;
+                InitializedCpuV61 = true;
+            }
+            if (CpuPauseThreshold < 10 || CpuPauseThreshold > 95) CpuPauseThreshold = 30;
             if (EyeCareMinutes < 5 || EyeCareMinutes > 120) EyeCareMinutes = 20;
         }
     }
@@ -4508,13 +4527,19 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // System Monitor: Game Mode + CPU >= 30% Auto-Pause Guard + RAM Telemetry
+    // System Monitor: Game Mode + Configurable CPU Auto-Pause Guard + RAM Telemetry
     // -----------------------------------------------------------------------
 
     public class SystemMonitor
     {
-        public const double CpuPauseThreshold = 30.0;
-        public const double CpuResumeThreshold = 25.0;
+        public double PauseThreshold { get; set; }
+        public bool CpuGuardEnabled { get; set; }
+        public double ResumeThreshold
+        {
+            get { return Math.Max(5.0, PauseThreshold - 5.0); }
+        }
+        public bool LastPauseWasGame { get; private set; }
+        public bool LastPauseWasCpu { get; private set; }
 
         private static readonly string[] GamePathMarkers = new string[]
         {
@@ -4554,6 +4579,8 @@ namespace EyeDock
         public SystemMonitor()
         {
             _selfPid = (uint)Process.GetCurrentProcess().Id;
+            PauseThreshold = 30.0;
+            CpuGuardEnabled = true;
             ReadRamPercent();
         }
 
@@ -4700,9 +4727,22 @@ namespace EyeDock
         {
             double cpu = ReadCpuPercent();
             ReadRamPercent();
-            bool game = IsGameRunning();
+            return EvaluateWithCpu(cpu, false);
+        }
 
-            if (game || cpu >= CpuPauseThreshold)
+        public bool ReevaluateImmediate()
+        {
+            return EvaluateWithCpu(LastCpuPercent, true);
+        }
+
+        private bool EvaluateWithCpu(double cpu, bool immediateResume)
+        {
+            bool game = IsGameRunning();
+            bool cpuOver = CpuGuardEnabled && cpu >= PauseThreshold;
+            LastPauseWasGame = game;
+            LastPauseWasCpu = cpuOver;
+
+            if (game || cpuOver)
             {
                 IsPaused = true;
                 _coolStreak = 0;
@@ -4711,13 +4751,21 @@ namespace EyeDock
 
             if (IsPaused)
             {
-                if (cpu < CpuResumeThreshold)
+                if (immediateResume || !CpuGuardEnabled || cpu < ResumeThreshold)
                 {
-                    _coolStreak++;
-                    if (_coolStreak >= 2)
+                    if (immediateResume || !CpuGuardEnabled)
                     {
                         IsPaused = false;
                         _coolStreak = 0;
+                    }
+                    else
+                    {
+                        _coolStreak++;
+                        if (_coolStreak >= 2)
+                        {
+                            IsPaused = false;
+                            _coolStreak = 0;
+                        }
                     }
                 }
                 else
@@ -6390,7 +6438,7 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v6.0 Ultra-Real & Anime HD Dynamic Island Form
+    // Main Living EyeDock v6.1 Ultra-Real & Anime HD Dynamic Island Form
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
@@ -6400,7 +6448,7 @@ namespace EyeDock
         private const int DockW = 684;
         private const int BarH = 94;
         private const int PanelH = 454;
-        private const int CustomizeH = 330;
+        private const int CustomizeH = 368;
         private const int EyeCareBannerW = 420;
         private const int EyeCareBannerH = 34;
         private const int HotkeyIdPrimary = 0x5151;
@@ -6415,6 +6463,18 @@ namespace EyeDock
             new KeyValuePair<string, float>("كبير", 1.22f),
             new KeyValuePair<string, float>("فائق HD ✦", 1.45f)
         };
+
+        private static readonly KeyValuePair<string, int>[] CpuThresholdPresets = new KeyValuePair<string, int>[]
+        {
+            new KeyValuePair<string, int>("20%", 20),
+            new KeyValuePair<string, int>("30%", 30),
+            new KeyValuePair<string, int>("50%", 50),
+            new KeyValuePair<string, int>("70%", 70),
+            new KeyValuePair<string, int>("85%", 85),
+            new KeyValuePair<string, int>("معطّل", 0)
+        };
+
+        private static readonly int[] CpuTrayMenuValues = new int[] { 0, 20, 30, 40, 50, 60, 70, 80, 90 };
 
         private static readonly Color ColTransparent = Color.FromArgb(1, 1, 1);
         private static readonly Color ColCard = Color.FromArgb(26, 26, 33);
@@ -6439,6 +6499,8 @@ namespace EyeDock
         private EyeOverlayForm _eyeOverlay;
         private SmoothPanel _studioMacroPreview;
         private readonly List<PillButton> _studioSizeBtns = new List<PillButton>();
+        private readonly List<PillButton> _studioCpuBtns = new List<PillButton>();
+        private Label _studioCpuBadge;
         private SmoothPanel _eyeCareBanner;
         private Label _eyeCareLabel;
         private SmoothPanel _barPanel;
@@ -6541,6 +6603,118 @@ namespace EyeDock
             }
         }
 
+        private void SetTrayText(string text)
+        {
+            if (_trayIcon == null) return;
+            string safe = text ?? "";
+            if (safe.Length > 63) safe = safe.Substring(0, 63);
+            _trayIcon.Text = safe;
+        }
+
+        private void SyncMonitorSettings()
+        {
+            _monitor.CpuGuardEnabled = _eyeSettings.CpuGuardEnabled;
+            _monitor.PauseThreshold = (double)_eyeSettings.CpuPauseThreshold;
+        }
+
+        private void ApplyCpuThreshold(int percent)
+        {
+            if (percent <= 0)
+            {
+                _eyeSettings.CpuGuardEnabled = false;
+            }
+            else
+            {
+                _eyeSettings.CpuGuardEnabled = true;
+                int clamped = Math.Max(10, Math.Min(95, percent));
+                _eyeSettings.CpuPauseThreshold = clamped;
+            }
+            _eyeSettings.InitializedCpuV61 = true;
+            _store.SaveSettings(_eyeSettings);
+            SyncMonitorSettings();
+            RefreshStudioCpuButtons();
+            ApplyGuardEvaluation(_monitor.ReevaluateImmediate());
+        }
+
+        private void AdjustCpuThreshold(int delta)
+        {
+            if (!_eyeSettings.CpuGuardEnabled)
+            {
+                ApplyCpuThreshold(_eyeSettings.CpuPauseThreshold);
+            }
+            else
+            {
+                ApplyCpuThreshold(_eyeSettings.CpuPauseThreshold + delta);
+            }
+        }
+
+        private void RefreshStudioCpuButtons()
+        {
+            for (int ci = 0; ci < _studioCpuBtns.Count; ci++)
+            {
+                PillButton b = _studioCpuBtns[ci];
+                int tv = (int)b.Tag;
+                bool act = (tv == 0 && !_eyeSettings.CpuGuardEnabled) ||
+                           (tv > 0 && _eyeSettings.CpuGuardEnabled && _eyeSettings.CpuPauseThreshold == tv);
+                b.FillColor = act
+                    ? (tv == 0 ? Color.FromArgb(62, 46, 22) : Color.FromArgb(20, 56, 68))
+                    : ColPill;
+                b.BorderColor = act
+                    ? (tv == 0 ? Color.FromArgb(245, 158, 11) : ColCyan)
+                    : ColBorder;
+                b.TextColor = act ? Color.White : ColMuted;
+                b.Invalidate();
+            }
+            if (_studioCpuBadge != null)
+            {
+                if (_eyeSettings.CpuGuardEnabled)
+                {
+                    _studioCpuBadge.Text = string.Format("{0}%", _eyeSettings.CpuPauseThreshold);
+                    _studioCpuBadge.ForeColor = ColCyan;
+                }
+                else
+                {
+                    _studioCpuBadge.Text = "معطّل";
+                    _studioCpuBadge.ForeColor = Color.FromArgb(245, 158, 11);
+                }
+            }
+        }
+
+        private void UpdateStatusAndTrayText(int cpu, int ram)
+        {
+            if (_autoPaused)
+            {
+                if (_monitor.LastPauseWasGame)
+                {
+                    SetTrayText("EyeDock v6.1 (متوقف: وضع اللعب)");
+                }
+                else if (_monitor.LastPauseWasCpu)
+                {
+                    SetTrayText(string.Format("EyeDock v6.1 (متوقف: CPU {0}% ≥ {1}%)", cpu, _eyeSettings.CpuPauseThreshold));
+                }
+                else
+                {
+                    SetTrayText("EyeDock v6.1 (متوقف مؤقتاً)");
+                }
+            }
+            else
+            {
+                SetTrayText(string.Format("EyeDock v6.1 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                if (!_store.IsScanning && _statusLabel != null)
+                {
+                    if (_eyeSettings.CpuGuardEnabled)
+                    {
+                        _statusLabel.Text = string.Format("جاهز • CPU {0}% / حد {1}% • RAM {2}%", cpu, _eyeSettings.CpuPauseThreshold, ram);
+                    }
+                    else
+                    {
+                        _statusLabel.Text = string.Format("جاهز • CPU {0}% (حر) • RAM {1}%", cpu, ram);
+                    }
+                    _statusLabel.ForeColor = ColMuted;
+                }
+            }
+        }
+
         protected override CreateParams CreateParams
         {
             get
@@ -6557,8 +6731,9 @@ namespace EyeDock
             _store = new FileIndexStore();
             _monitor = new SystemMonitor();
             _eyeSettings = _store.LoadSettings();
+            SyncMonitorSettings();
 
-            Text = "EyeDock v6.0";
+            Text = "EyeDock v6.1";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -6652,10 +6827,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            if (_trayIcon != null)
-            {
-                _trayIcon.Text = string.Format("EyeDock v6.0 ({0} للبحث السريع)", _activeHotkeyLabel);
-            }
+            SetTrayText(string.Format("EyeDock v6.1 ({0} للبحث السريع)", _activeHotkeyLabel));
         }
 
         protected override void WndProc(ref Message m)
@@ -6986,6 +7158,21 @@ namespace EyeDock
                 sItem.Click += delegate { ApplyEyeScale(sVal); };
                 sizeSubMenu.DropDownItems.Add(sItem);
             }
+
+            ToolStripMenuItem cpuSubMenu = new ToolStripMenuItem("⚙ حد توقف المعالج (CPU)");
+            for (int ci = 0; ci < CpuTrayMenuValues.Length; ci++)
+            {
+                int cVal = CpuTrayMenuValues[ci];
+                string cLabel = cVal == 0 ? "معطّل (لا يتوقف بالمعالج)" : string.Format("توقف عند {0}%", cVal);
+                ToolStripMenuItem cItem = new ToolStripMenuItem(cLabel);
+                cItem.Tag = cVal;
+                cItem.Click += delegate { ApplyCpuThreshold(cVal); };
+                cpuSubMenu.DropDownItems.Add(cItem);
+            }
+            cpuSubMenu.DropDownItems.Add(new ToolStripSeparator());
+            cpuSubMenu.DropDownItems.Add("زيادة الحد (+5%)", null, delegate { AdjustCpuThreshold(5); });
+            cpuSubMenu.DropDownItems.Add("تقليل الحد (−5%)", null, delegate { AdjustCpuThreshold(-5); });
+
             _eyeMenu.Opening += delegate
             {
                 for (int si = 0; si < sizeSubMenu.DropDownItems.Count; si++)
@@ -6996,8 +7183,22 @@ namespace EyeDock
                         mi.Checked = Math.Abs(_eyeSettings.EyeScale - (float)mi.Tag) < 0.05f;
                     }
                 }
+                for (int ci = 0; ci < cpuSubMenu.DropDownItems.Count; ci++)
+                {
+                    ToolStripMenuItem mi = cpuSubMenu.DropDownItems[ci] as ToolStripMenuItem;
+                    if (mi != null && mi.Tag is int)
+                    {
+                        int tv = (int)mi.Tag;
+                        mi.Checked = (tv == 0 && !_eyeSettings.CpuGuardEnabled) ||
+                                     (tv > 0 && _eyeSettings.CpuGuardEnabled && _eyeSettings.CpuPauseThreshold == tv);
+                    }
+                }
+                cpuSubMenu.Text = _eyeSettings.CpuGuardEnabled
+                    ? string.Format("⚙ حد توقف المعالج (CPU: {0}%)", _eyeSettings.CpuPauseThreshold)
+                    : "⚙ حد توقف المعالج (CPU: معطّل)";
             };
             _eyeMenu.Items.Add(sizeSubMenu);
+            _eyeMenu.Items.Add(cpuSubMenu);
 
             _eyeMenu.Items.Add("🧲 فتح الرف السريع (Drop Shelf)", null, delegate { ExpandBar(); ShowCategory("shelf"); });
             _eyeMenu.Items.Add("📋 فتح الحافظة الذكية", null, delegate { ExpandBar(); ShowCategory("clipboard"); });
@@ -7097,7 +7298,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            _trayIcon.Text = "EyeDock v6.0 (Alt+Space للبحث السريع)";
+            SetTrayText("EyeDock v6.1 (Alt+Space للبحث السريع)");
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -7306,8 +7507,7 @@ namespace EyeDock
             _barPanel.Controls.Add(styleLbl);
 
             _statusLabel = new Label();
-            _statusLabel = new Label();
-            _statusLabel.Text = "جاهز • EyeDock v6.0 HD";
+            _statusLabel.Text = "جاهز • EyeDock v6.1 HD";
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -7830,7 +8030,7 @@ namespace EyeDock
             }
         }
 
-        // -- Customization Studio v6.0 (22 Ultra-HD Eyes + Live Macro Zoom Preview + 6 Sizes) --
+        // -- Customization Studio v6.1 (22 Ultra-HD Eyes + Macro Zoom + 6 Sizes + Dynamic CPU Guard) --
 
         private void BuildCustomizePanel()
         {
@@ -7856,7 +8056,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(doneBtn);
 
             Label head = new Label();
-            head.Text = "🎨 استوديو العيون الحية فائقة الدقة (22 عيناً HD — v6.0)";
+            head.Text = "🎨 استوديو العيون الحية فائقة الدقة (22 عيناً HD — v6.1)";
             head.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
@@ -8072,13 +8272,79 @@ namespace EyeDock
             RefreshStudioSizeButtons();
             _customizePanel.Controls.Add(sizesRow);
 
+            // Dedicated Row: Configurable CPU Auto-Pause Threshold (10%-95% or Disabled) + Fine Step [-]/[+]
+            FlowLayoutPanel cpuRow = new FlowLayoutPanel();
+            cpuRow.FlowDirection = FlowDirection.RightToLeft;
+            cpuRow.WrapContents = false;
+            cpuRow.BackColor = Color.Transparent;
+            cpuRow.Size = new Size(DockW - 28, 34);
+            cpuRow.Location = new Point(14, 250);
+
+            Label cpuTitle = new Label();
+            cpuTitle.Text = "⚙ توقف CPU:";
+            cpuTitle.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            cpuTitle.ForeColor = ColMuted;
+            cpuTitle.BackColor = Color.Transparent;
+            cpuTitle.AutoSize = true;
+            cpuTitle.Margin = new Padding(4, 6, 4, 0);
+            cpuRow.Controls.Add(cpuTitle);
+
+            _studioCpuBtns.Clear();
+            for (int ci = 0; ci < CpuThresholdPresets.Length; ci++)
+            {
+                string cLabel = CpuThresholdPresets[ci].Key;
+                int cVal = CpuThresholdPresets[ci].Value;
+                PillButton cb = new PillButton();
+                cb.Text = cLabel;
+                cb.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
+                int cw = TextRenderer.MeasureText(cLabel, cb.Font).Width + 16;
+                cb.Size = new Size(cw, 26);
+                cb.Margin = new Padding(4, 3, 0, 0);
+                cb.CornerRadius = 10;
+                cb.Tag = cVal;
+                cb.Click += delegate { ApplyCpuThreshold(cVal); };
+                _studioCpuBtns.Add(cb);
+                cpuRow.Controls.Add(cb);
+            }
+
+            PillButton cpuMinusBtn = new PillButton();
+            cpuMinusBtn.Text = "−";
+            cpuMinusBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            cpuMinusBtn.Size = new Size(28, 26);
+            cpuMinusBtn.Margin = new Padding(8, 3, 0, 0);
+            cpuMinusBtn.CornerRadius = 10;
+            cpuMinusBtn.Click += delegate { AdjustCpuThreshold(-5); };
+            cpuRow.Controls.Add(cpuMinusBtn);
+
+            _studioCpuBadge = new Label();
+            _studioCpuBadge.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
+            _studioCpuBadge.ForeColor = ColCyan;
+            _studioCpuBadge.BackColor = Color.Transparent;
+            _studioCpuBadge.TextAlign = ContentAlignment.MiddleCenter;
+            _studioCpuBadge.AutoSize = false;
+            _studioCpuBadge.Size = new Size(52, 26);
+            _studioCpuBadge.Margin = new Padding(2, 3, 2, 0);
+            cpuRow.Controls.Add(_studioCpuBadge);
+
+            PillButton cpuPlusBtn = new PillButton();
+            cpuPlusBtn.Text = "+";
+            cpuPlusBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            cpuPlusBtn.Size = new Size(28, 26);
+            cpuPlusBtn.Margin = new Padding(2, 3, 0, 0);
+            cpuPlusBtn.CornerRadius = 10;
+            cpuPlusBtn.Click += delegate { AdjustCpuThreshold(5); };
+            cpuRow.Controls.Add(cpuPlusBtn);
+
+            RefreshStudioCpuButtons();
+            _customizePanel.Controls.Add(cpuRow);
+
             // Row: Exclusive Power Toggles (Ghost Stealth, 20-20-20 Eye Care, Clipboard Vault, Run at Windows Startup)
             FlowLayoutPanel togglesRow = new FlowLayoutPanel();
             togglesRow.FlowDirection = FlowDirection.RightToLeft;
             togglesRow.WrapContents = false;
             togglesRow.BackColor = Color.Transparent;
             togglesRow.Size = new Size(DockW - 28, 34);
-            togglesRow.Location = new Point(14, 252);
+            togglesRow.Location = new Point(14, 290);
 
             PillButton stealthBtn = CreateTogglePill(
                 "👻 شفافية الهدوء",
@@ -8139,7 +8405,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(togglesRow);
 
             Label tip = new Label();
-            tip.Text = "7 عيون أنمي جديدة HD (نجمة، ليمونية، دامعة، حمضية، حادة، لهبية، عسلية)  •  يمكن تغيير لون أي عين من الألوان بالأعلى أو Ctrl + العجلة للحجم";
+            tip.Text = "حد توقف المعالج قابل للتخصيص (10%–95% أو معطّل) من هنا أو من قائمة أيقونة شريط المهام  •  Ctrl + العجلة لحجم العين";
             tip.Font = new Font("Segoe UI", 7.9f, FontStyle.Regular);
             tip.ForeColor = ColMuted;
             tip.BackColor = Color.Transparent;
@@ -8710,7 +8976,11 @@ namespace EyeDock
 
         private void OnGuardTimerTick(object sender, EventArgs e)
         {
-            bool shouldPause = _monitor.Evaluate();
+            ApplyGuardEvaluation(_monitor.Evaluate());
+        }
+
+        private void ApplyGuardEvaluation(bool shouldPause)
+        {
             int cpu = (int)Math.Round(_monitor.LastCpuPercent);
             int ram = _monitor.LastRamPercent;
 
@@ -8736,17 +9006,9 @@ namespace EyeDock
                 }
                 TopMost = true;
                 UpdateLayoutBounds();
-                if (!_store.IsScanning)
-                {
-                    _statusLabel.Text = string.Format("جاهز • CPU {0}% • RAM {1}%", cpu, ram);
-                    _statusLabel.ForeColor = ColMuted;
-                }
             }
-            else if (!_autoPaused && !_store.IsScanning)
-            {
-                _statusLabel.Text = string.Format("جاهز • CPU {0}% • RAM {1}%", cpu, ram);
-                _statusLabel.ForeColor = ColMuted;
-            }
+
+            UpdateStatusAndTrayText(cpu, ram);
         }
 
         private void ShowFlashStatus(string message, Color color)
@@ -9138,7 +9400,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v6.0", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v6.1", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
