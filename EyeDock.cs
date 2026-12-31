@@ -9548,6 +9548,7 @@ namespace EyeDock
             EnvelopePath = Path.Combine(dataDir, "vault.json");
             BlobsDir = Path.Combine(dataDir, "vault_blobs");
             TempDir = Path.Combine(dataDir, "vault_temp");
+            MoveOriginalOnAdd = true;
             LastActivityUtc = DateTime.UtcNow;
             WipeTempDecryptedFiles();
             LoadEnvelope();
@@ -10129,9 +10130,54 @@ namespace EyeDock
             catch { }
         }
 
+        private static bool IsProtectedSystemPath(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath)) return true;
+            try
+            {
+                string norm = Path.GetFullPath(fullPath).TrimEnd('\\', '/').ToLowerInvariant();
+                if (norm.Length <= 3) return true; // drive root like C:
+                string win = (Environment.GetFolderPath(Environment.SpecialFolder.Windows) ?? "").TrimEnd('\\', '/').ToLowerInvariant();
+                string pf = (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) ?? "").TrimEnd('\\', '/').ToLowerInvariant();
+                string pf86 = (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) ?? "").TrimEnd('\\', '/').ToLowerInvariant();
+                string appDir = (AppDomain.CurrentDomain.BaseDirectory ?? "").TrimEnd('\\', '/').ToLowerInvariant();
+                if (norm == win || norm == pf || norm == pf86 || norm == appDir) return true;
+                if (win.Length > 0 && norm.StartsWith(win + "\\")) return true;
+                if (appDir.Length > 0 && norm.StartsWith(appDir + "\\")) return true;
+            }
+            catch { return true; }
+            return false;
+        }
+
+        private static void ClearReadOnlyRecursive(string path, bool isDir)
+        {
+            if (!isDir)
+            {
+                FileAttributes a = File.GetAttributes(path);
+                if ((a & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, FileAttributes.Normal);
+                return;
+            }
+            foreach (string f in Directory.GetFiles(path, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    FileAttributes a = File.GetAttributes(f);
+                    if ((a & FileAttributes.ReadOnly) != 0) File.SetAttributes(f, FileAttributes.Normal);
+                }
+                catch { }
+            }
+        }
+
         public bool AddPath(string path, string displayNameOverride, out string errorMsg)
         {
+            bool deleted;
+            return AddPath(path, displayNameOverride, MoveOriginalOnAdd, out errorMsg, out deleted);
+        }
+
+        public bool AddPath(string path, string displayNameOverride, bool moveOriginal, out string errorMsg, out bool originalDeleted)
+        {
             errorMsg = "";
+            originalDeleted = false;
             if (!IsUnlocked)
             {
                 errorMsg = L10n.T("افتح الخزنة أولاً!", "Unlock the Vault first!");
@@ -10239,14 +10285,26 @@ namespace EyeDock
                     TouchActivity();
                 }
 
-                if (MoveOriginalOnAdd)
+                if (moveOriginal)
                 {
-                    try
+                    if (IsProtectedSystemPath(path))
                     {
-                        if (isDir) Directory.Delete(path, true);
-                        else File.Delete(path);
+                        errorMsg = L10n.T("حُفظت نسخة في الخزنة (لم يُحذف الأصل لأنه مجلد/ملف نظام محمي).", "Saved copy in Vault (original kept because it is a protected system path).");
                     }
-                    catch { }
+                    else
+                    {
+                        try
+                        {
+                            ClearReadOnlyRecursive(path, isDir);
+                            if (isDir) Directory.Delete(path, true);
+                            else File.Delete(path);
+                            originalDeleted = true;
+                        }
+                        catch
+                        {
+                            errorMsg = L10n.T("حُفظ الملف في الخزنة، لكن تعذّر حذف الأصل (قد يكون مفتوحاً ببرنامج آخر).", "Saved in Vault, but original could not be deleted (file may be in use).");
+                        }
+                    }
                 }
                 return true;
             }
@@ -10636,6 +10694,7 @@ namespace EyeDock
         private PillButton _vaultShowPwdBtn;
         private int _vaultUiMode; // 0=Setup, 1=Unlock, 2=ResetAfterWinAuth
         private bool _vaultPwdShown;
+        private string[] _pendingVaultMovePaths;
 
         public bool RestartForLanguage { get; private set; }
         public bool ReopenStudioAfterRestart { get; private set; }
@@ -11867,27 +11926,68 @@ namespace EyeDock
             }
         }
 
+        private bool IsPointOverVaultTab(Point screenPt)
+        {
+            SmoothPanel vBox;
+            if (!_catBoxes.TryGetValue("vault", out vBox) || vBox == null || !vBox.Visible) return false;
+            try
+            {
+                Rectangle sr = vBox.RectangleToScreen(new Rectangle(0, 0, vBox.Width, vBox.Height));
+                sr.Inflate(4, 4);
+                return sr.Contains(screenPt);
+            }
+            catch { return false; }
+        }
+
         private void OnAnyDragEnter(object sender, DragEventArgs e)
         {
-            if (_isDraggingOutCard) return;
-            if (e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            Point screenPt = new Point(e.X, e.Y);
+            bool overVaultTab = IsPointOverVaultTab(screenPt);
+            if (_isDraggingOutCard && !overVaultTab) return;
+
+            bool hasFiles = e.Data.GetDataPresent(DataFormats.FileDrop);
+            if (hasFiles ||
                 e.Data.GetDataPresent(DataFormats.UnicodeText) ||
                 e.Data.GetDataPresent(DataFormats.Text))
             {
-                e.Effect = DragDropEffects.Copy;
                 _isDropHovering = true;
                 _collapseTimer.Stop();
                 _eyeMasterAlpha = 1.0;
                 Opacity = 1.0;
-                if (!_expanded || (_activeCategory != "shelf" && !(_activeCategory == "vault" && _vault.IsUnlocked)))
+
+                if (overVaultTab && hasFiles)
                 {
-                    ExpandBar();
-                    ShowCategory("shelf");
+                    if (!_expanded || _activeCategory != "vault")
+                    {
+                        ExpandBar();
+                        ShowCategory("vault");
+                    }
+                    e.Effect = DragDropEffects.Move;
+                    ShowFlashStatus(
+                        _vault.IsUnlocked
+                            ? L10n.T("🔐 أفلت لنقل وتشفير الملفات داخل الخزنة (نقل وليس نسخ)!", "🔐 Drop to MOVE & encrypt into Vault!")
+                            : L10n.T("🔐 أفلت هنا ثم افتح الخزنة لنقل الملفات إليها!", "🔐 Drop here, then unlock Vault to complete move!"),
+                        Color.FromArgb(16, 185, 129));
                 }
-                if (_activeCategory == "vault" && _vault.IsUnlocked)
-                    ShowFlashStatus(L10n.T("🔐 أفلت الملفات هنا لتشفيرها وحفظها في الخزنة!", "🔐 Drop files here to encrypt & store in Vault!"), Color.FromArgb(16, 185, 129));
+                else if (_activeCategory == "vault" && hasFiles && _expanded && !_customizeOpen)
+                {
+                    e.Effect = DragDropEffects.Move;
+                    ShowFlashStatus(
+                        _vault.IsUnlocked
+                            ? L10n.T("🔐 أفلت لنقل وتشفير الملفات داخل الخزنة (نقل وليس نسخ)!", "🔐 Drop to MOVE & encrypt into Vault!")
+                            : L10n.T("🔐 أفلت هنا ثم افتح الخزنة لنقل الملفات إليها!", "🔐 Drop here, then unlock Vault to complete move!"),
+                        Color.FromArgb(16, 185, 129));
+                }
                 else
+                {
+                    e.Effect = DragDropEffects.Copy;
+                    if (!_expanded || _activeCategory != "shelf")
+                    {
+                        ExpandBar();
+                        ShowCategory("shelf");
+                    }
                     ShowFlashStatus(L10n.T("🧲 أفلت الملفات هنا لحفظها في الرف السريع!", "🧲 Drop files here to keep them on the Shelf!"), ColCyan);
+                }
                 RefreshEyeOverlay();
             }
             else
@@ -11898,12 +11998,21 @@ namespace EyeDock
 
         private void OnAnyDragOver(object sender, DragEventArgs e)
         {
-            if (_isDraggingOutCard) return;
-            if (e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            Point screenPt = new Point(e.X, e.Y);
+            bool overVaultTab = IsPointOverVaultTab(screenPt);
+            if (_isDraggingOutCard && !overVaultTab) return;
+
+            bool hasFiles = e.Data.GetDataPresent(DataFormats.FileDrop);
+            if (hasFiles ||
                 e.Data.GetDataPresent(DataFormats.UnicodeText) ||
                 e.Data.GetDataPresent(DataFormats.Text))
             {
-                e.Effect = DragDropEffects.Copy;
+                if (overVaultTab && hasFiles && _activeCategory != "vault")
+                {
+                    ShowCategory("vault");
+                }
+                bool targetVault = hasFiles && (overVaultTab || (_activeCategory == "vault" && _expanded && !_customizeOpen));
+                e.Effect = targetVault ? DragDropEffects.Move : DragDropEffects.Copy;
                 _collapseTimer.Stop();
             }
         }
@@ -11922,18 +12031,33 @@ namespace EyeDock
 
         private void OnAnyDragDrop(object sender, DragEventArgs e)
         {
+            Point screenPt = new Point(e.X, e.Y);
+            bool overVaultTab = IsPointOverVaultTab(screenPt);
+            bool wasDragOut = _isDraggingOutCard;
             _isDropHovering = false;
             RefreshEyeOverlay();
-            if (_isDraggingOutCard) return;
+            if (wasDragOut && !overVaultTab) return;
 
             try
             {
                 if (e.Data.GetDataPresent(DataFormats.FileDrop))
                 {
                     string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
-                    if (_activeCategory == "vault" && _vault.IsUnlocked)
+                    bool dropToVault = overVaultTab || (_activeCategory == "vault" && _expanded && !_customizeOpen);
+                    if (dropToVault)
                     {
-                        AddPathsToVaultWithFeedback(paths);
+                        if (_vault.IsUnlocked)
+                        {
+                            AddPathsToVaultWithFeedback(paths, true);
+                        }
+                        else if (paths != null && paths.Length > 0)
+                        {
+                            _pendingVaultMovePaths = paths;
+                            ShowCategory("vault");
+                            ShowFlashStatus(
+                                string.Format(L10n.T("🔐 افتح الخزنة لإتمام نقل {0} عنصر إليها!", "🔐 Unlock Vault to finish moving {0} item(s)!"), paths.Length),
+                                Color.FromArgb(245, 158, 11));
+                        }
                     }
                     else
                     {
@@ -12389,7 +12513,7 @@ namespace EyeDock
                                     (File.Exists(target.Path) || Directory.Exists(target.Path));
                 if (realDiskItem || (!string.IsNullOrEmpty(target.Path) && target.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)))
                 {
-                    _itemMenu.Items.Add(L10n.T("🔐 إرسال إلى الخزنة (Vault)", "🔐 Send to Vault"), null, delegate
+                    _itemMenu.Items.Add(L10n.T("🔐 نقل إلى الخزنة (Vault)", "🔐 Move to Vault"), null, delegate
                     {
                         SendItemToVaultFromCard(target);
                     });
@@ -14067,6 +14191,7 @@ namespace EyeDock
                     RebuildFilterChips();
                     RenderList();
                     ShowFlashStatus(L10n.T("🔓 تم فتح الخزنة بنجاح ✓", "🔓 Vault unlocked ✓"), Color.FromArgb(16, 185, 129));
+                    ProcessPendingVaultMove();
                 }
                 else
                 {
@@ -14101,6 +14226,7 @@ namespace EyeDock
                         ? L10n.T("🔐 تم إنشاء الخزنة وتأمينها بنجاح! ✓", "🔐 Vault created & secured! ✓")
                         : L10n.T("🔑 تم تغيير كلمة سر الخزنة بنجاح! ✓", "🔑 Vault password updated! ✓"),
                     Color.FromArgb(16, 185, 129));
+                ProcessPendingVaultMove();
             }
             else
             {
@@ -14147,6 +14273,7 @@ namespace EyeDock
                     L10n.T("🔓 تم التحقق من كلمة مرور ويندوز وفتح الخزنة! ✓ (لتغيير كلمة السر اضغط 🔑)",
                            "🔓 Windows verified — Vault opened! ✓ (Change password anytime via 🔑)"),
                     Color.FromArgb(16, 185, 129));
+                ProcessPendingVaultMove();
             }
             else if (!string.IsNullOrEmpty(err))
             {
@@ -14157,6 +14284,7 @@ namespace EyeDock
 
         private void LockVaultAndRefresh()
         {
+            _pendingVaultMovePaths = null;
             _vault.LockVault();
             ThumbnailProvider.ClearVaultCache();
             CloseQuickLook();
@@ -14184,38 +14312,78 @@ namespace EyeDock
             }
         }
 
+        private void ProcessPendingVaultMove()
+        {
+            if (_pendingVaultMovePaths == null || _pendingVaultMovePaths.Length == 0 || !_vault.IsUnlocked) return;
+            string[] toMove = _pendingVaultMovePaths;
+            _pendingVaultMovePaths = null;
+            AddPathsToVaultWithFeedback(toMove, true);
+        }
+
         private void SendItemToVaultFromCard(IndexedItem target)
         {
             if (target == null || string.IsNullOrEmpty(target.Path)) return;
             if (!_vault.IsUnlocked)
             {
+                _pendingVaultMovePaths = new string[] { target.Path };
                 ExpandBar();
                 ShowCategory("vault");
-                ShowFlashStatus(L10n.T("🔐 افتح الخزنة أولاً لإضافة الملف إليها", "🔐 Unlock the Vault first to add this item"), Color.FromArgb(245, 158, 11));
+                ShowFlashStatus(L10n.T("🔐 افتح الخزنة لإتمام نقل الملف إليها!", "🔐 Unlock Vault to complete moving this item!"), Color.FromArgb(245, 158, 11));
                 return;
             }
             string err;
-            if (_vault.AddPath(target.Path, target.Name, out err))
+            bool deleted;
+            if (_vault.AddPath(target.Path, target.Name, true, out err, out deleted))
             {
+                if (deleted)
+                {
+                    _store.RemoveMissing(target.Path);
+                    _store.RemoveFromShelf(target.Path);
+                }
                 UpdateCounts();
-                if (_activeCategory == "vault") RenderList();
-                ShowFlashStatus(string.Format(L10n.T("🔐 تم تشفير وحفظ «{0}» في الخزنة ✓", "🔐 Encrypted & saved \"{0}\" to Vault ✓"), target.Name), Color.FromArgb(16, 185, 129));
+                if (_activeCategory == "vault" || deleted) RenderList();
+                ShowFlashStatus(
+                    deleted
+                        ? string.Format(L10n.T("🔐 تم نقل وتشفير «{0}» إلى الخزنة ✓", "🔐 Moved & encrypted \"{0}\" to Vault ✓"), target.Name)
+                        : string.Format(L10n.T("🔐 حُفظ «{0}» في الخزنة ({1})", "🔐 Saved \"{0}\" in Vault ({1})"), target.Name, err),
+                    deleted ? Color.FromArgb(16, 185, 129) : Color.FromArgb(245, 158, 11));
             }
             else
             {
-                ShowFlashStatus(L10n.T("فشل الإضافة للخزنة: ", "Vault add failed: ") + err, ColDanger);
+                ShowFlashStatus(L10n.T("فشل النقل للخزنة: ", "Vault move failed: ") + err, ColDanger);
             }
         }
 
         private void AddPathsToVaultWithFeedback(string[] paths)
         {
+            AddPathsToVaultWithFeedback(paths, _vault.MoveOriginalOnAdd);
+        }
+
+        private void AddPathsToVaultWithFeedback(string[] paths, bool forceMove)
+        {
             if (paths == null || paths.Length == 0) return;
             int added = 0;
+            int moved = 0;
+            string lastWarn = "";
             string lastErr = "";
             for (int i = 0; i < paths.Length; i++)
             {
                 string err;
-                if (_vault.AddPath(paths[i], null, out err)) added++;
+                bool deleted;
+                if (_vault.AddPath(paths[i], null, forceMove, out err, out deleted))
+                {
+                    added++;
+                    if (deleted)
+                    {
+                        moved++;
+                        _store.RemoveMissing(paths[i]);
+                        _store.RemoveFromShelf(paths[i]);
+                    }
+                    else if (!string.IsNullOrEmpty(err))
+                    {
+                        lastWarn = err;
+                    }
+                }
                 else lastErr = err;
             }
             if (added > 0)
@@ -14223,7 +14391,12 @@ namespace EyeDock
                 UpdateCounts();
                 TriggerBlink();
                 RenderList();
-                ShowFlashStatus(string.Format(L10n.T("🔐 تم تشفير وحفظ {0} عنصر داخل الخزنة ✓", "🔐 Encrypted & saved {0} item(s) to Vault ✓"), added), Color.FromArgb(16, 185, 129));
+                if (forceMove && moved == added)
+                    ShowFlashStatus(string.Format(L10n.T("🔐 تم نقل وتشفير {0} عنصر داخل الخزنة ✓", "🔐 Moved & encrypted {0} item(s) to Vault ✓"), moved), Color.FromArgb(16, 185, 129));
+                else if (!string.IsNullOrEmpty(lastWarn))
+                    ShowFlashStatus(lastWarn, Color.FromArgb(245, 158, 11));
+                else
+                    ShowFlashStatus(string.Format(L10n.T("🔐 تم تشفير وحفظ {0} عنصر داخل الخزنة ✓", "🔐 Encrypted & saved {0} item(s) to Vault ✓"), added), Color.FromArgb(16, 185, 129));
             }
             else if (lastErr.Length > 0)
             {
@@ -15239,9 +15412,9 @@ namespace EyeDock
                     _filterBar.Controls.Add(addVaultDirBtn);
 
                     PillButton moveToggleBtn = CreateChip(
-                        _vault.MoveOriginalOnAdd ? L10n.T("🗑 حذف الأصل: مفعّل", "🗑 Move: ON") : L10n.T("نسخ فقط", "Copy Only"),
+                        _vault.MoveOriginalOnAdd ? L10n.T("✂ نقل (حذف الأصل)", "✂ Move (Delete Orig)") : L10n.T("نسخ فقط", "Copy Only"),
                         _vault.MoveOriginalOnAdd,
-                        _vault.MoveOriginalOnAdd ? ColDanger : ColMuted);
+                        _vault.MoveOriginalOnAdd ? Color.FromArgb(16, 185, 129) : ColMuted);
                     moveToggleBtn.Click += delegate
                     {
                         _vault.MoveOriginalOnAdd = !_vault.MoveOriginalOnAdd;
@@ -15839,6 +16012,7 @@ namespace EyeDock
             _customizeOpen = false;
             _activeCategory = null;
             _eyeHovered = false;
+            _pendingVaultMovePaths = null;
             _searchBox.Text = "";
             InvalidateCategoryPills(); _barPanel.Invalidate(); _dropdownPanel.Invalidate();
             UpdateLayoutBounds();
