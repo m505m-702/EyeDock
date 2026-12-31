@@ -1,4 +1,4 @@
-﻿// EyeDock v7.3 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
+﻿// EyeDock v8.0 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -21,10 +21,13 @@ using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -75,7 +78,8 @@ namespace EyeDock
         CalcResult = 5,
         SystemCommand = 6,
         WebUrl = 7,
-        NoteItem = 8
+        NoteItem = 8,
+        VaultItem = 9
     }
 
     [DataContract]
@@ -192,6 +196,60 @@ namespace EyeDock
     {
         [DataMember]
         public List<IndexedItem> Items;
+    }
+
+    [DataContract]
+    public class VaultEntry
+    {
+        [DataMember]
+        public string Id;
+
+        [DataMember]
+        public string Name;
+
+        [DataMember]
+        public string OriginalPath;
+
+        [DataMember]
+        public string EntryKind; // "FILE", "IMAGE", "APP", "DIR_ZIP"
+
+        [DataMember]
+        public long OriginalSize;
+
+        [DataMember]
+        public long AddedUtcTicks;
+
+        [DataMember]
+        public string BlobFileName;
+    }
+
+    [DataContract]
+    public class VaultManifest
+    {
+        [DataMember]
+        public List<VaultEntry> Entries;
+    }
+
+    [DataContract]
+    public class VaultEnvelope
+    {
+        [DataMember]
+        public int Version;
+
+        [DataMember]
+        public string PasswordSaltB64;
+
+        [DataMember]
+        public int Pbkdf2Iterations;
+
+        [DataMember]
+        public string PwdWrappedKeyB64;
+
+        [DataMember]
+        public string WinDpapiWrappedKeyB64;
+
+        [DataMember]
+        public string EncryptedManifestB64;
     }
 
     [DataContract]
@@ -708,6 +766,59 @@ namespace EyeDock
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
+
+        // -- Genuine Windows Credential Verification (for Vault Forgot-Password Recovery) --
+        public const uint CREDUIWIN_GENERIC = 0x1;
+        public const uint CREDUIWIN_ENUMERATE_CURRENT_USER = 0x200;
+        public const int LOGON32_LOGON_INTERACTIVE = 2;
+        public const int LOGON32_LOGON_NETWORK = 3;
+        public const int LOGON32_PROVIDER_DEFAULT = 0;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct CREDUI_INFO
+        {
+            public int cbSize;
+            public IntPtr hwndParent;
+            public string pszMessageText;
+            public string pszCaptionText;
+            public IntPtr hbmBanner;
+        }
+
+        [DllImport("credui.dll", CharSet = CharSet.Unicode)]
+        public static extern uint CredUIPromptForWindowsCredentialsW(
+            ref CREDUI_INFO pUiInfo,
+            uint dwAuthError,
+            ref uint pulAuthPackage,
+            IntPtr pvInAuthBuffer,
+            uint ulInAuthBufferSize,
+            out IntPtr ppvOutAuthBuffer,
+            out uint pulOutAuthBufferSize,
+            ref bool pfSave,
+            uint dwFlags);
+
+        [DllImport("credui.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool CredUnPackAuthenticationBufferW(
+            uint dwFlags,
+            IntPtr pAuthBuffer,
+            uint cbAuthBuffer,
+            StringBuilder pszUserName,
+            ref int pcchMaxUserName,
+            StringBuilder pszDomainName,
+            ref int pcchMaxDomainName,
+            StringBuilder pszPassword,
+            ref int pcchMaxPassword);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool LogonUserW(
+            string lpszUsername,
+            string lpszDomain,
+            string lpszPassword,
+            int dwLogonType,
+            int dwLogonProvider,
+            out IntPtr phToken);
+
+        [DllImport("ole32.dll")]
+        public static extern void CoTaskMemFree(IntPtr pv);
 
         [DllImport("shell32.dll")]
         public static extern int SHQueryUserNotificationState(out int pquns);
@@ -6908,7 +7019,8 @@ namespace EyeDock
                          item.ActionKind == CardActionKind.WebUrl ||
                          item.ActionKind == CardActionKind.ClipboardText ||
                          item.ActionKind == CardActionKind.ClipboardLink ||
-                         item.ActionKind == CardActionKind.NoteItem)
+                         item.ActionKind == CardActionKind.NoteItem ||
+                         item.ActionKind == CardActionKind.VaultItem)
                 {
                     thumb = ThumbnailProvider.GetFallbackBadge(item.Category);
                 }
@@ -6932,7 +7044,8 @@ namespace EyeDock
                     : (item.ActionKind == CardActionKind.SystemCommand ? "⚡"
                     : (item.ActionKind == CardActionKind.WebUrl ? "🌐"
                     : (item.ActionKind == CardActionKind.NoteItem ? "📝"
-                    : (item.Usage > 0 ? string.Format("★ {0}", item.Usage) : string.Format("#{0}", i + 1))))));
+                    : (item.ActionKind == CardActionKind.VaultItem ? "🔐"
+                    : (item.Usage > 0 ? string.Format("★ {0}", item.Usage) : string.Format("#{0}", i + 1)))))));
                 Color badgeColor = pinned
                     ? Color.FromArgb(245, 158, 11)
                     : (item.Usage > 0 || item.ActionKind != CardActionKind.NormalFile ? meta.Accent : ColMuted);
@@ -7293,7 +7406,8 @@ namespace EyeDock
             new CategoryMeta("docs", "ملفات", "Files", "📄", Color.FromArgb(255, 159, 10), Color.FromArgb(62, 40, 14)),
             new CategoryMeta("shelf", "الرف", "Shelf", "🧲", Color.FromArgb(6, 182, 212), Color.FromArgb(14, 48, 58)),
             new CategoryMeta("clipboard", "الحافظة", "Clipboard", "📋", Color.FromArgb(244, 63, 94), Color.FromArgb(58, 20, 32)),
-            new CategoryMeta("notes", "ملاحظات", "Notes", "📝", Color.FromArgb(234, 179, 8), Color.FromArgb(56, 44, 14))
+            new CategoryMeta("notes", "ملاحظات", "Notes", "📝", Color.FromArgb(234, 179, 8), Color.FromArgb(56, 44, 14)),
+            new CategoryMeta("vault", "خزنة", "Vault", "🔐", Color.FromArgb(16, 185, 129), Color.FromArgb(14, 52, 42))
         };
 
         private static readonly HashSet<string> AppExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -9295,7 +9409,999 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v7.3 Bilingual Eyes, 34 Heads & Custom Human Faces Form
+    // Encrypted Personal Vault (AES-256-CBC + HMAC-SHA256 + Windows DPAPI Recovery)
+    // -----------------------------------------------------------------------
+
+    public class VaultStore
+    {
+        private const int SaltLen = 16;
+        private const int KeyLen = 32;
+        private const int MasterLen = 64; // 32-byte AES key + 32-byte HMAC key
+        private const int Pbkdf2Iter = 100000;
+        private static readonly byte[] BlobMagic = new byte[] { (byte)'E', (byte)'V', (byte)'L', (byte)'T' };
+        private static readonly byte[] DpapiEntropy = Encoding.UTF8.GetBytes("EyeDock.Vault.WinRecovery.v1");
+
+        private static readonly HashSet<string> ImgExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".tiff" };
+
+        private readonly object _sync = new object();
+        private VaultEnvelope _envelope;
+        private byte[] _masterKey; // null when locked!
+        private List<VaultEntry> _entries = new List<VaultEntry>();
+
+        public string DataDir { get; private set; }
+        public string EnvelopePath { get; private set; }
+        public string BlobsDir { get; private set; }
+        public string TempDir { get; private set; }
+        public bool MoveOriginalOnAdd { get; set; }
+        public DateTime LastActivityUtc { get; private set; }
+
+        public bool IsConfigured
+        {
+            get { lock (_sync) { return _envelope != null && !string.IsNullOrEmpty(_envelope.PwdWrappedKeyB64); } }
+        }
+
+        public bool IsUnlocked
+        {
+            get { lock (_sync) { return _masterKey != null && _masterKey.Length == MasterLen; } }
+        }
+
+        public int ItemCount
+        {
+            get { lock (_sync) { return _entries.Count; } }
+        }
+
+        public VaultStore(string dataDir)
+        {
+            DataDir = dataDir;
+            EnvelopePath = Path.Combine(dataDir, "vault.json");
+            BlobsDir = Path.Combine(dataDir, "vault_blobs");
+            TempDir = Path.Combine(dataDir, "vault_temp");
+            LastActivityUtc = DateTime.UtcNow;
+            WipeTempDecryptedFiles();
+            LoadEnvelope();
+        }
+
+        public void TouchActivity()
+        {
+            LastActivityUtc = DateTime.UtcNow;
+        }
+
+        private void LoadEnvelope()
+        {
+            if (!File.Exists(EnvelopePath)) return;
+            try
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(VaultEnvelope));
+                using (FileStream fs = File.OpenRead(EnvelopePath))
+                {
+                    VaultEnvelope env = ser.ReadObject(fs) as VaultEnvelope;
+                    if (env != null && !string.IsNullOrEmpty(env.PwdWrappedKeyB64))
+                    {
+                        lock (_sync) { _envelope = env; }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void SaveEnvelopeLocked()
+        {
+            if (_envelope == null) return;
+            if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
+            DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(VaultEnvelope));
+            string tmp = EnvelopePath + ".tmp";
+            using (FileStream fs = File.Create(tmp))
+            {
+                ser.WriteObject(fs, _envelope);
+            }
+            if (File.Exists(EnvelopePath)) File.Delete(EnvelopePath);
+            File.Move(tmp, EnvelopePath);
+        }
+
+        private static byte[] RandomBytes(int count)
+        {
+            byte[] buf = new byte[count];
+            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+            {
+                rng.GetBytes(buf);
+            }
+            return buf;
+        }
+
+        private static byte[] DeriveKeys(string password, byte[] salt, int iterations)
+        {
+            using (Rfc2898DeriveBytes kdf = new Rfc2898DeriveBytes(password ?? "", salt, iterations))
+            {
+                return kdf.GetBytes(MasterLen);
+            }
+        }
+
+        private static bool ConstantTimeEquals(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++) diff |= (a[i] ^ b[i]);
+            return diff == 0;
+        }
+
+        private static byte[] EncryptBytes(byte[] plain, byte[] key64)
+        {
+            byte[] encKey = new byte[KeyLen];
+            byte[] macKey = new byte[KeyLen];
+            Buffer.BlockCopy(key64, 0, encKey, 0, KeyLen);
+            Buffer.BlockCopy(key64, KeyLen, macKey, 0, KeyLen);
+
+            byte[] iv = RandomBytes(16);
+            byte[] cipher;
+            using (Aes aes = Aes.Create())
+            {
+                aes.KeySize = 256;
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.PKCS7;
+                aes.Key = encKey;
+                aes.IV = iv;
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    using (CryptoStream cs = new CryptoStream(ms, aes.CreateEncryptor(), CryptoStreamMode.Write))
+                    {
+                        cs.Write(plain, 0, plain.Length);
+                        cs.FlushFinalBlock();
+                    }
+                    cipher = ms.ToArray();
+                }
+            }
+
+            byte[] mac;
+            using (HMACSHA256 hmac = new HMACSHA256(macKey))
+            {
+                hmac.TransformBlock(BlobMagic, 0, BlobMagic.Length, null, 0);
+                hmac.TransformBlock(iv, 0, iv.Length, null, 0);
+                hmac.TransformFinalBlock(cipher, 0, cipher.Length);
+                mac = hmac.Hash;
+            }
+
+            byte[] outBuf = new byte[BlobMagic.Length + iv.Length + mac.Length + cipher.Length];
+            int pos = 0;
+            Buffer.BlockCopy(BlobMagic, 0, outBuf, pos, BlobMagic.Length); pos += BlobMagic.Length;
+            Buffer.BlockCopy(iv, 0, outBuf, pos, iv.Length); pos += iv.Length;
+            Buffer.BlockCopy(mac, 0, outBuf, pos, mac.Length); pos += mac.Length;
+            Buffer.BlockCopy(cipher, 0, outBuf, pos, cipher.Length);
+
+            Array.Clear(encKey, 0, encKey.Length);
+            Array.Clear(macKey, 0, macKey.Length);
+            return outBuf;
+        }
+
+        private static byte[] DecryptBytes(byte[] packet, byte[] key64)
+        {
+            int hdr = BlobMagic.Length + 16 + 32;
+            if (packet == null || packet.Length <= hdr) throw new CryptographicException("Invalid vault packet");
+            for (int i = 0; i < BlobMagic.Length; i++)
+            {
+                if (packet[i] != BlobMagic[i]) throw new CryptographicException("Bad magic header");
+            }
+
+            byte[] encKey = new byte[KeyLen];
+            byte[] macKey = new byte[KeyLen];
+            Buffer.BlockCopy(key64, 0, encKey, 0, KeyLen);
+            Buffer.BlockCopy(key64, KeyLen, macKey, 0, KeyLen);
+
+            byte[] iv = new byte[16];
+            byte[] macStored = new byte[32];
+            int cipherLen = packet.Length - hdr;
+            Buffer.BlockCopy(packet, BlobMagic.Length, iv, 0, 16);
+            Buffer.BlockCopy(packet, BlobMagic.Length + 16, macStored, 0, 32);
+
+            byte[] macActual;
+            using (HMACSHA256 hmac = new HMACSHA256(macKey))
+            {
+                hmac.TransformBlock(BlobMagic, 0, BlobMagic.Length, null, 0);
+                hmac.TransformBlock(iv, 0, iv.Length, null, 0);
+                hmac.TransformFinalBlock(packet, hdr, cipherLen);
+                macActual = hmac.Hash;
+            }
+            if (!ConstantTimeEquals(macStored, macActual))
+            {
+                Array.Clear(encKey, 0, encKey.Length);
+                Array.Clear(macKey, 0, macKey.Length);
+                throw new CryptographicException("Authentication failed");
+            }
+
+            try
+            {
+                using (Aes aes = Aes.Create())
+                {
+                    aes.KeySize = 256;
+                    aes.Mode = CipherMode.CBC;
+                    aes.Padding = PaddingMode.PKCS7;
+                    aes.Key = encKey;
+                    aes.IV = iv;
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        using (CryptoStream cs = new CryptoStream(ms, aes.CreateDecryptor(), CryptoStreamMode.Write))
+                        {
+                            cs.Write(packet, hdr, cipherLen);
+                            cs.FlushFinalBlock();
+                        }
+                        return ms.ToArray();
+                    }
+                }
+            }
+            finally
+            {
+                Array.Clear(encKey, 0, encKey.Length);
+                Array.Clear(macKey, 0, macKey.Length);
+            }
+        }
+
+        private static void EncryptFileStream(string srcPath, string dstPath, byte[] key64)
+        {
+            byte[] encKey = new byte[KeyLen];
+            byte[] macKey = new byte[KeyLen];
+            Buffer.BlockCopy(key64, 0, encKey, 0, KeyLen);
+            Buffer.BlockCopy(key64, KeyLen, macKey, 0, KeyLen);
+            byte[] iv = RandomBytes(16);
+
+            try
+            {
+                using (FileStream outFs = new FileStream(dstPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                {
+                    // Reserve header: magic(4) + iv(16) + mac(32)
+                    outFs.Write(BlobMagic, 0, BlobMagic.Length);
+                    outFs.Write(iv, 0, 16);
+                    outFs.Write(new byte[32], 0, 32);
+
+                    using (Aes aes = Aes.Create())
+                    {
+                        aes.KeySize = 256;
+                        aes.Mode = CipherMode.CBC;
+                        aes.Padding = PaddingMode.PKCS7;
+                        aes.Key = encKey;
+                        aes.IV = iv;
+                        using (CryptoStream cs = new CryptoStream(outFs, aes.CreateEncryptor(), CryptoStreamMode.Write))
+                        using (FileStream inFs = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        {
+                            inFs.CopyTo(cs, 65536);
+                            cs.FlushFinalBlock();
+                        }
+                    }
+
+                    // Rewind and compute Encrypt-then-MAC HMAC over magic || iv || ciphertext
+                    // Reopen safely since CryptoStream closes outFs
+                }
+
+                byte[] mac;
+                using (FileStream readFs = new FileStream(dstPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                using (HMACSHA256 hmac = new HMACSHA256(macKey))
+                {
+                    hmac.TransformBlock(BlobMagic, 0, BlobMagic.Length, null, 0);
+                    hmac.TransformBlock(iv, 0, 16, null, 0);
+                    readFs.Position = 52;
+                    byte[] buf = new byte[65536];
+                    int read;
+                    while ((read = readFs.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        hmac.TransformBlock(buf, 0, read, null, 0);
+                    }
+                    hmac.TransformFinalBlock(new byte[0], 0, 0);
+                    mac = hmac.Hash;
+
+                    readFs.Position = 20;
+                    readFs.Write(mac, 0, 32);
+                    readFs.Flush();
+                }
+            }
+            finally
+            {
+                Array.Clear(encKey, 0, encKey.Length);
+                Array.Clear(macKey, 0, macKey.Length);
+            }
+        }
+
+        private static void DecryptFileStream(string blobPath, Stream outStream, byte[] key64)
+        {
+            byte[] encKey = new byte[KeyLen];
+            byte[] macKey = new byte[KeyLen];
+            Buffer.BlockCopy(key64, 0, encKey, 0, KeyLen);
+            Buffer.BlockCopy(key64, KeyLen, macKey, 0, KeyLen);
+
+            try
+            {
+                using (FileStream inFs = new FileStream(blobPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (inFs.Length < 53) throw new CryptographicException("Truncated vault blob");
+                    byte[] magic = new byte[4];
+                    byte[] iv = new byte[16];
+                    byte[] macStored = new byte[32];
+                    inFs.Read(magic, 0, 4);
+                    inFs.Read(iv, 0, 16);
+                    inFs.Read(macStored, 0, 32);
+                    if (!ConstantTimeEquals(magic, BlobMagic)) throw new CryptographicException("Invalid blob header");
+
+                    byte[] macActual;
+                    using (HMACSHA256 hmac = new HMACSHA256(macKey))
+                    {
+                        hmac.TransformBlock(magic, 0, 4, null, 0);
+                        hmac.TransformBlock(iv, 0, 16, null, 0);
+                        byte[] buf = new byte[65536];
+                        int read;
+                        while ((read = inFs.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            hmac.TransformBlock(buf, 0, read, null, 0);
+                        }
+                        hmac.TransformFinalBlock(new byte[0], 0, 0);
+                        macActual = hmac.Hash;
+                    }
+                    if (!ConstantTimeEquals(macStored, macActual)) throw new CryptographicException("Integrity check failed");
+
+                    inFs.Position = 52;
+                    using (Aes aes = Aes.Create())
+                    {
+                        aes.KeySize = 256;
+                        aes.Mode = CipherMode.CBC;
+                        aes.Padding = PaddingMode.PKCS7;
+                        aes.Key = encKey;
+                        aes.IV = iv;
+                        using (CryptoStream cs = new CryptoStream(inFs, aes.CreateDecryptor(), CryptoStreamMode.Read))
+                        {
+                            cs.CopyTo(outStream, 65536);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Array.Clear(encKey, 0, encKey.Length);
+                Array.Clear(macKey, 0, macKey.Length);
+            }
+        }
+
+        private void SaveManifestLocked()
+        {
+            if (_envelope == null || _masterKey == null) return;
+            VaultManifest m = new VaultManifest();
+            m.Entries = new List<VaultEntry>(_entries);
+            byte[] jsonBytes;
+            DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(VaultManifest));
+            using (MemoryStream ms = new MemoryStream())
+            {
+                ser.WriteObject(ms, m);
+                jsonBytes = ms.ToArray();
+            }
+            byte[] enc = EncryptBytes(jsonBytes, _masterKey);
+            Array.Clear(jsonBytes, 0, jsonBytes.Length);
+            _envelope.EncryptedManifestB64 = Convert.ToBase64String(enc);
+            SaveEnvelopeLocked();
+        }
+
+        private void LoadManifestLocked()
+        {
+            _entries.Clear();
+            if (_envelope == null || _masterKey == null || string.IsNullOrEmpty(_envelope.EncryptedManifestB64)) return;
+            byte[] enc = Convert.FromBase64String(_envelope.EncryptedManifestB64);
+            byte[] jsonBytes = DecryptBytes(enc, _masterKey);
+            try
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(VaultManifest));
+                using (MemoryStream ms = new MemoryStream(jsonBytes))
+                {
+                    VaultManifest m = ser.ReadObject(ms) as VaultManifest;
+                    if (m != null && m.Entries != null) _entries = m.Entries;
+                }
+            }
+            finally
+            {
+                Array.Clear(jsonBytes, 0, jsonBytes.Length);
+            }
+        }
+
+        public bool SetupNewVault(string password)
+        {
+            if (string.IsNullOrEmpty(password) || password.Length < 4) return false;
+            lock (_sync)
+            {
+                byte[] master = RandomBytes(MasterLen);
+                byte[] salt = RandomBytes(SaltLen);
+                byte[] kek = DeriveKeys(password, salt, Pbkdf2Iter);
+                byte[] pwdWrap = EncryptBytes(master, kek);
+                byte[] dpapiWrap = ProtectedData.Protect(master, DpapiEntropy, DataProtectionScope.CurrentUser);
+                Array.Clear(kek, 0, kek.Length);
+
+                _envelope = new VaultEnvelope();
+                _envelope.Version = 1;
+                _envelope.PasswordSaltB64 = Convert.ToBase64String(salt);
+                _envelope.Pbkdf2Iterations = Pbkdf2Iter;
+                _envelope.PwdWrappedKeyB64 = Convert.ToBase64String(pwdWrap);
+                _envelope.WinDpapiWrappedKeyB64 = Convert.ToBase64String(dpapiWrap);
+                _masterKey = master;
+                _entries = new List<VaultEntry>();
+                if (!Directory.Exists(BlobsDir)) Directory.CreateDirectory(BlobsDir);
+                SaveManifestLocked();
+                TouchActivity();
+                return true;
+            }
+        }
+
+        public bool UnlockWithPassword(string password)
+        {
+            if (string.IsNullOrEmpty(password)) return false;
+            lock (_sync)
+            {
+                if (_envelope == null) return false;
+                try
+                {
+                    byte[] salt = Convert.FromBase64String(_envelope.PasswordSaltB64);
+                    int iter = _envelope.Pbkdf2Iterations > 1000 ? _envelope.Pbkdf2Iterations : Pbkdf2Iter;
+                    byte[] kek = DeriveKeys(password, salt, iter);
+                    byte[] wrapped = Convert.FromBase64String(_envelope.PwdWrappedKeyB64);
+                    byte[] master = DecryptBytes(wrapped, kek);
+                    Array.Clear(kek, 0, kek.Length);
+
+                    _masterKey = master;
+                    LoadManifestLocked();
+                    TouchActivity();
+                    return true;
+                }
+                catch
+                {
+                    LockVault();
+                    return false;
+                }
+            }
+        }
+
+        public bool VerifyCurrentWindowsPasswordAndUnlock(IntPtr parentHwnd, out string errorMsg)
+        {
+            errorMsg = "";
+            if (!IsConfigured)
+            {
+                errorMsg = L10n.T("الخزنة غير مُعدّة بعد.", "Vault is not set up yet.");
+                return false;
+            }
+
+            NativeMethods.CREDUI_INFO ui = new NativeMethods.CREDUI_INFO();
+            ui.cbSize = Marshal.SizeOf(ui);
+            ui.hwndParent = parentHwnd;
+            ui.pszCaptionText = L10n.T("استعادة خزنة EyeDock", "EyeDock Vault Recovery");
+            ui.pszMessageText = L10n.T(
+                "أدخل كلمة مرور حساب ويندوز الخاص بك للتحقق من هويتك واستعادة الخزنة:",
+                "Enter your Windows account password to verify your identity and recover the Vault:");
+
+            uint authPkg = 0;
+            IntPtr outBuf = IntPtr.Zero;
+            uint outSize = 0;
+            bool save = false;
+
+            uint ret = NativeMethods.CredUIPromptForWindowsCredentialsW(
+                ref ui,
+                0,
+                ref authPkg,
+                IntPtr.Zero,
+                0,
+                out outBuf,
+                out outSize,
+                ref save,
+                NativeMethods.CREDUIWIN_ENUMERATE_CURRENT_USER);
+
+            if (ret == 1223) // ERROR_CANCELLED
+            {
+                errorMsg = L10n.T("تم إلغاء التحقق.", "Verification cancelled.");
+                return false;
+            }
+            if (ret != 0 || outBuf == IntPtr.Zero)
+            {
+                errorMsg = L10n.T("تعذّر فتح نافذة التحقق من ويندوز.", "Could not open Windows verification prompt.");
+                return false;
+            }
+
+            StringBuilder userSb = new StringBuilder(256);
+            StringBuilder domainSb = new StringBuilder(256);
+            StringBuilder passSb = new StringBuilder(256);
+            IntPtr token = IntPtr.Zero;
+            try
+            {
+                int uLen = userSb.Capacity;
+                int dLen = domainSb.Capacity;
+                int pLen = passSb.Capacity;
+                if (!NativeMethods.CredUnPackAuthenticationBufferW(0, outBuf, outSize, userSb, ref uLen, domainSb, ref dLen, passSb, ref pLen))
+                {
+                    errorMsg = L10n.T("تعذّرت قراءة بيانات التحقق.", "Could not read credential buffer.");
+                    return false;
+                }
+
+                string rawUser = userSb.ToString();
+                string domain = domainSb.ToString();
+                string password = passSb.ToString();
+
+                if (string.IsNullOrEmpty(domain) && rawUser.IndexOf('\\') > 0)
+                {
+                    int idx = rawUser.IndexOf('\\');
+                    domain = rawUser.Substring(0, idx);
+                    rawUser = rawUser.Substring(idx + 1);
+                }
+                if (string.IsNullOrEmpty(domain)) domain = ".";
+
+                bool ok = NativeMethods.LogonUserW(
+                    rawUser, domain, password,
+                    NativeMethods.LOGON32_LOGON_INTERACTIVE,
+                    NativeMethods.LOGON32_PROVIDER_DEFAULT,
+                    out token);
+
+                if (!ok)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == 1326) // ERROR_LOGON_FAILURE
+                    {
+                        errorMsg = L10n.T("❌ كلمة مرور ويندوز غير صحيحة!", "❌ Incorrect Windows password!");
+                        return false;
+                    }
+                    ok = NativeMethods.LogonUserW(
+                        rawUser, domain, password,
+                        NativeMethods.LOGON32_LOGON_NETWORK,
+                        NativeMethods.LOGON32_PROVIDER_DEFAULT,
+                        out token);
+                    if (!ok)
+                    {
+                        int err2 = Marshal.GetLastWin32Error();
+                        if (err2 == 1326)
+                            errorMsg = L10n.T("❌ كلمة مرور ويندوز غير صحيحة!", "❌ Incorrect Windows password!");
+                        else
+                            errorMsg = string.Format(L10n.T("تعذّر التحقق من كلمة المرور (رمز: {0}).", "Windows password verification failed (code: {0})."), err2);
+                        return false;
+                    }
+                }
+
+                // Ensure the verified Windows account matches the CURRENT logged-in Windows user SID!
+                using (WindowsIdentity currentId = WindowsIdentity.GetCurrent())
+                using (WindowsIdentity logonId = new WindowsIdentity(token))
+                {
+                    if (currentId.User == null || logonId.User == null || !currentId.User.Equals(logonId.User))
+                    {
+                        errorMsg = L10n.T("❌ يجب إدخال كلمة مرور نفس حساب ويندوز الحالي.", "❌ Must match the current Windows user account.");
+                        return false;
+                    }
+                }
+
+                // Unwrap DPAPI-bound Master Key now that OS password verification succeeded!
+                lock (_sync)
+                {
+                    if (_envelope == null || string.IsNullOrEmpty(_envelope.WinDpapiWrappedKeyB64))
+                    {
+                        errorMsg = L10n.T("مفتاح الاستعادة غير متوفر.", "Recovery key unavailable.");
+                        return false;
+                    }
+                    byte[] dpapiWrap = Convert.FromBase64String(_envelope.WinDpapiWrappedKeyB64);
+                    byte[] master = ProtectedData.Unprotect(dpapiWrap, DpapiEntropy, DataProtectionScope.CurrentUser);
+                    _masterKey = master;
+                    LoadManifestLocked();
+                    TouchActivity();
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                errorMsg = L10n.T("فشل استعادة الخزنة: ", "Vault recovery failed: ") + ex.Message;
+                return false;
+            }
+            finally
+            {
+                if (token != IntPtr.Zero) NativeMethods.CloseHandle(token);
+                if (outBuf != IntPtr.Zero) NativeMethods.CoTaskMemFree(outBuf);
+                userSb.Clear(); domainSb.Clear(); passSb.Clear();
+            }
+        }
+
+        public bool ChangePassword(string newPassword)
+        {
+            if (string.IsNullOrEmpty(newPassword) || newPassword.Length < 4) return false;
+            lock (_sync)
+            {
+                if (_masterKey == null || _envelope == null) return false;
+                byte[] salt = RandomBytes(SaltLen);
+                byte[] kek = DeriveKeys(newPassword, salt, Pbkdf2Iter);
+                byte[] pwdWrap = EncryptBytes(_masterKey, kek);
+                Array.Clear(kek, 0, kek.Length);
+
+                _envelope.PasswordSaltB64 = Convert.ToBase64String(salt);
+                _envelope.Pbkdf2Iterations = Pbkdf2Iter;
+                _envelope.PwdWrappedKeyB64 = Convert.ToBase64String(pwdWrap);
+                _envelope.WinDpapiWrappedKeyB64 = Convert.ToBase64String(
+                    ProtectedData.Protect(_masterKey, DpapiEntropy, DataProtectionScope.CurrentUser));
+                SaveManifestLocked();
+                TouchActivity();
+                return true;
+            }
+        }
+
+        public void LockVault()
+        {
+            lock (_sync)
+            {
+                if (_masterKey != null)
+                {
+                    Array.Clear(_masterKey, 0, _masterKey.Length);
+                    _masterKey = null;
+                }
+                _entries.Clear();
+            }
+            WipeTempDecryptedFiles();
+        }
+
+        public void WipeTempDecryptedFiles()
+        {
+            try
+            {
+                if (!Directory.Exists(TempDir)) return;
+                Directory.Delete(TempDir, true);
+            }
+            catch { }
+        }
+
+        public bool AddPath(string path, string displayNameOverride, out string errorMsg)
+        {
+            errorMsg = "";
+            if (!IsUnlocked)
+            {
+                errorMsg = L10n.T("افتح الخزنة أولاً!", "Unlock the Vault first!");
+                return false;
+            }
+            if (string.IsNullOrEmpty(path)) return false;
+
+            // Support Store/UWP app shortcuts ("shell:AppsFolder\...")
+            if (path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+            {
+                lock (_sync)
+                {
+                    VaultEntry ae = new VaultEntry();
+                    ae.Id = Guid.NewGuid().ToString("N");
+                    ae.Name = string.IsNullOrEmpty(displayNameOverride) ? path : displayNameOverride;
+                    ae.OriginalPath = path;
+                    ae.EntryKind = "APP";
+                    ae.OriginalSize = 0;
+                    ae.AddedUtcTicks = DateTime.UtcNow.Ticks;
+                    ae.BlobFileName = "";
+                    _entries.Insert(0, ae);
+                    SaveManifestLocked();
+                    TouchActivity();
+                    return true;
+                }
+            }
+
+            bool isFile = File.Exists(path);
+            bool isDir = !isFile && Directory.Exists(path);
+            if (!isFile && !isDir)
+            {
+                errorMsg = L10n.T("المسار غير موجود.", "Path does not exist.");
+                return false;
+            }
+
+            string id = Guid.NewGuid().ToString("N");
+            string blobName = id + ".evlt";
+            if (!Directory.Exists(BlobsDir)) Directory.CreateDirectory(BlobsDir);
+            string blobPath = Path.Combine(BlobsDir, blobName);
+            string blobTmp = blobPath + ".tmp";
+            string tempZip = null;
+
+            try
+            {
+                string srcToEncrypt = path;
+                long origSize = 0;
+                string kind = "FILE";
+                string name = Path.GetFileName(path.TrimEnd('\\', '/'));
+                if (string.IsNullOrEmpty(name)) name = path;
+
+                if (isDir)
+                {
+                    tempZip = Path.Combine(Path.GetTempPath(), "eyedock_vault_" + id + ".zip");
+                    if (File.Exists(tempZip)) File.Delete(tempZip);
+                    ZipFile.CreateFromDirectory(path, tempZip, CompressionLevel.Fastest, false);
+                    srcToEncrypt = tempZip;
+                    origSize = new FileInfo(tempZip).Length;
+                    kind = "DIR_ZIP";
+                }
+                else
+                {
+                    origSize = new FileInfo(path).Length;
+                    string ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
+                    if (ImgExts.Contains(ext)) kind = "IMAGE";
+                    else if (ext == ".exe" || ext == ".lnk") kind = "APP";
+                }
+
+                byte[] keyCopy;
+                lock (_sync)
+                {
+                    if (_masterKey == null) { errorMsg = L10n.T("الخزنة مقفلة.", "Vault is locked."); return false; }
+                    keyCopy = (byte[])_masterKey.Clone();
+                }
+
+                try
+                {
+                    EncryptFileStream(srcToEncrypt, blobTmp, keyCopy);
+                }
+                finally
+                {
+                    Array.Clear(keyCopy, 0, keyCopy.Length);
+                }
+
+                if (File.Exists(blobPath)) File.Delete(blobPath);
+                File.Move(blobTmp, blobPath);
+
+                VaultEntry entry = new VaultEntry();
+                entry.Id = id;
+                entry.Name = name;
+                entry.OriginalPath = path;
+                entry.EntryKind = kind;
+                entry.OriginalSize = origSize;
+                entry.AddedUtcTicks = DateTime.UtcNow.Ticks;
+                entry.BlobFileName = blobName;
+
+                lock (_sync)
+                {
+                    if (_masterKey == null)
+                    {
+                        try { File.Delete(blobPath); } catch { }
+                        return false;
+                    }
+                    _entries.Insert(0, entry);
+                    SaveManifestLocked();
+                    TouchActivity();
+                }
+
+                if (MoveOriginalOnAdd)
+                {
+                    try
+                    {
+                        if (isDir) Directory.Delete(path, true);
+                        else File.Delete(path);
+                    }
+                    catch { }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(blobTmp)) File.Delete(blobTmp); } catch { }
+                errorMsg = ex.Message;
+                return false;
+            }
+            finally
+            {
+                try { if (tempZip != null && File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+            }
+        }
+
+        public VaultEntry GetEntryById(string vaultId)
+        {
+            string id = StripVaultPrefix(vaultId);
+            lock (_sync)
+            {
+                for (int i = 0; i < _entries.Count; i++)
+                {
+                    if (string.Equals(_entries[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                        return _entries[i];
+                }
+            }
+            return null;
+        }
+
+        public static string StripVaultPrefix(string pathOrId)
+        {
+            if (string.IsNullOrEmpty(pathOrId)) return "";
+            if (pathOrId.StartsWith("vault://", StringComparison.OrdinalIgnoreCase))
+                return pathOrId.Substring(8);
+            return pathOrId;
+        }
+
+        public List<IndexedItem> QueryVaultItems(string query)
+        {
+            List<IndexedItem> res = new List<IndexedItem>();
+            if (!IsUnlocked) return res;
+            string q = string.IsNullOrEmpty(query) ? "" : query.Trim().ToLowerInvariant();
+            lock (_sync)
+            {
+                for (int i = 0; i < _entries.Count; i++)
+                {
+                    VaultEntry ve = _entries[i];
+                    if (q.Length > 0 && (ve.Name ?? "").ToLowerInvariant().IndexOf(q, StringComparison.Ordinal) < 0)
+                        continue;
+
+                    IndexedItem it = new IndexedItem();
+                    it.Name = ve.Name;
+                    it.Path = "vault://" + ve.Id;
+                    it.Category = "vault";
+                    it.Size = ve.OriginalSize;
+                    it.LastWriteUtcTicks = ve.AddedUtcTicks;
+                    it.Usage = 0;
+                    it.ActionKind = CardActionKind.VaultItem;
+                    it.ExtraPayload = ve.EntryKind ?? "FILE";
+                    it.CustomExtBadge = ve.EntryKind == "IMAGE" ? "IMG🔐" : (ve.EntryKind == "APP" ? "APP🔐" : (ve.EntryKind == "DIR_ZIP" ? "DIR🔐" : "LOCK"));
+                    DateTime localDt = new DateTime(ve.AddedUtcTicks, DateTimeKind.Utc).ToLocalTime();
+                    it.CustomSubtitle = string.Format(
+                        L10n.T("مشفّر AES-256  •  {0}  •  {1}", "AES-256 Encrypted  •  {0}  •  {1}"),
+                        ve.EntryKind == "APP" && string.IsNullOrEmpty(ve.BlobFileName) ? L10n.T("تطبيق محمي", "Protected App") : FileIndexStore.FormatSize(ve.OriginalSize),
+                        localDt.ToString("MMM dd HH:mm", CultureInfo.InvariantCulture));
+                    res.Add(it);
+                }
+            }
+            return res;
+        }
+
+        public byte[] DecryptEntryToMemory(string vaultId, long maxBytes)
+        {
+            VaultEntry ve = GetEntryById(vaultId);
+            if (ve == null || string.IsNullOrEmpty(ve.BlobFileName) || ve.OriginalSize > maxBytes) return null;
+            string blobPath = Path.Combine(BlobsDir, ve.BlobFileName);
+            if (!File.Exists(blobPath)) return null;
+
+            byte[] keyCopy;
+            lock (_sync)
+            {
+                if (_masterKey == null) return null;
+                keyCopy = (byte[])_masterKey.Clone();
+                TouchActivity();
+            }
+            try
+            {
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    DecryptFileStream(blobPath, ms, keyCopy);
+                    return ms.ToArray();
+                }
+            }
+            finally
+            {
+                Array.Clear(keyCopy, 0, keyCopy.Length);
+            }
+        }
+
+        public string DecryptEntryToTempFile(string vaultId)
+        {
+            VaultEntry ve = GetEntryById(vaultId);
+            if (ve == null) return null;
+            if (string.IsNullOrEmpty(ve.BlobFileName)) return ve.OriginalPath; // Protected UWP/shell app shortcut
+
+            string blobPath = Path.Combine(BlobsDir, ve.BlobFileName);
+            if (!File.Exists(blobPath)) return null;
+
+            byte[] keyCopy;
+            lock (_sync)
+            {
+                if (_masterKey == null) return null;
+                keyCopy = (byte[])_masterKey.Clone();
+                TouchActivity();
+            }
+            try
+            {
+                string itemTempDir = Path.Combine(TempDir, ve.Id);
+                if (!Directory.Exists(itemTempDir)) Directory.CreateDirectory(itemTempDir);
+                if (ve.EntryKind == "DIR_ZIP")
+                {
+                    string tmpZip = Path.Combine(itemTempDir, ve.Id + ".zip");
+                    using (FileStream fs = new FileStream(tmpZip, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        DecryptFileStream(blobPath, fs, keyCopy);
+                    }
+                    string outFolder = Path.Combine(itemTempDir, ve.Name);
+                    if (Directory.Exists(outFolder)) Directory.Delete(outFolder, true);
+                    ZipFile.ExtractToDirectory(tmpZip, outFolder);
+                    try { File.Delete(tmpZip); } catch { }
+                    return outFolder;
+                }
+                else
+                {
+                    string outPath = Path.Combine(itemTempDir, ve.Name);
+                    using (FileStream fs = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        DecryptFileStream(blobPath, fs, keyCopy);
+                    }
+                    return outPath;
+                }
+            }
+            finally
+            {
+                Array.Clear(keyCopy, 0, keyCopy.Length);
+            }
+        }
+
+        public bool RestoreEntryToPath(string vaultId, string destinationPath, bool removeFromVault, out string errorMsg)
+        {
+            errorMsg = "";
+            VaultEntry ve = GetEntryById(vaultId);
+            if (ve == null) { errorMsg = L10n.T("العنصر غير موجود.", "Item not found."); return false; }
+            if (string.IsNullOrEmpty(ve.BlobFileName))
+            {
+                if (removeFromVault) DeleteEntry(vaultId);
+                return true;
+            }
+            string blobPath = Path.Combine(BlobsDir, ve.BlobFileName);
+            if (!File.Exists(blobPath)) { errorMsg = L10n.T("الملف المشفّر مفقود.", "Encrypted blob missing."); return false; }
+
+            byte[] keyCopy;
+            lock (_sync)
+            {
+                if (_masterKey == null) { errorMsg = L10n.T("الخزنة مقفلة.", "Vault is locked."); return false; }
+                keyCopy = (byte[])_masterKey.Clone();
+                TouchActivity();
+            }
+            try
+            {
+                if (ve.EntryKind == "DIR_ZIP")
+                {
+                    string tmpZip = Path.Combine(Path.GetTempPath(), "eyedock_rst_" + ve.Id + ".zip");
+                    try
+                    {
+                        using (FileStream fs = new FileStream(tmpZip, FileMode.Create, FileAccess.Write, FileShare.None))
+                        {
+                            DecryptFileStream(blobPath, fs, keyCopy);
+                        }
+                        if (!Directory.Exists(destinationPath)) Directory.CreateDirectory(destinationPath);
+                        ZipFile.ExtractToDirectory(tmpZip, destinationPath);
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { }
+                    }
+                }
+                else
+                {
+                    string dir = Path.GetDirectoryName(destinationPath);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    using (FileStream fs = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        DecryptFileStream(blobPath, fs, keyCopy);
+                    }
+                }
+                if (removeFromVault) DeleteEntry(vaultId);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                errorMsg = ex.Message;
+                return false;
+            }
+            finally
+            {
+                Array.Clear(keyCopy, 0, keyCopy.Length);
+            }
+        }
+
+        public bool DeleteEntry(string vaultId)
+        {
+            string id = StripVaultPrefix(vaultId);
+            string blobName = null;
+            bool removed = false;
+            lock (_sync)
+            {
+                if (_masterKey == null) return false;
+                for (int i = 0; i < _entries.Count; i++)
+                {
+                    if (string.Equals(_entries[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        blobName = _entries[i].BlobFileName;
+                        _entries.RemoveAt(i);
+                        removed = true;
+                        break;
+                    }
+                }
+                if (removed) SaveManifestLocked();
+                TouchActivity();
+            }
+            if (removed && !string.IsNullOrEmpty(blobName))
+            {
+                try
+                {
+                    string p = Path.Combine(BlobsDir, blobName);
+                    if (File.Exists(p)) File.Delete(p);
+                }
+                catch { }
+            }
+            return removed;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Main Living EyeDock v8.0 Bilingual Eyes, 34 Heads, Faces & Encrypted Vault
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
@@ -9304,7 +10410,7 @@ namespace EyeDock
         private const int BaseEyeH = 52;
         private const int BaseHeadSize = 86;
         private const int BasePairGap = 0;
-        private const int DockW = 684;
+        private const int DockW = 738;
         private const int BarH = 94;
         private const int PanelH = 454;
         private const int CustomizeH = 404;
@@ -9365,6 +10471,7 @@ namespace EyeDock
         private static readonly Color ColCyan = Color.FromArgb(6, 182, 212);
 
         private readonly FileIndexStore _store;
+        private readonly VaultStore _vault;
         private readonly SystemMonitor _monitor;
         private readonly EyeSettings _eyeSettings;
         private readonly System.Windows.Forms.Timer _collapseTimer;
@@ -9420,6 +10527,20 @@ namespace EyeDock
         private PillButton _notePinBtn;
         private PillButton _noteDeleteBtn;
         private string _editingNoteId;
+
+        private SmoothPanel _vaultLockOverlay;
+        private Label _vaultTitleLbl;
+        private Label _vaultDescLbl;
+        private TextBox _vaultPassBox;
+        private SmoothPanel _vaultConfirmWrap;
+        private TextBox _vaultConfirmBox;
+        private Label _vaultErrLbl;
+        private PillButton _vaultPrimaryBtn;
+        private PillButton _vaultForgotBtn;
+        private PillButton _vaultSkipResetBtn;
+        private PillButton _vaultShowPwdBtn;
+        private int _vaultUiMode; // 0=Setup, 1=Unlock, 2=ResetAfterWinAuth
+        private bool _vaultPwdShown;
 
         public bool RestartForLanguage { get; private set; }
         public bool ReopenStudioAfterRestart { get; private set; }
@@ -10249,20 +11370,20 @@ namespace EyeDock
             {
                 if (_monitor.LastPauseWasGame)
                 {
-                    SetTrayText(L10n.T("EyeDock v7.3 (متوقف: وضع اللعب)", "EyeDock v7.3 (Paused: Game Mode)"));
+                    SetTrayText(L10n.T("EyeDock v8.0 (متوقف: وضع اللعب)", "EyeDock v8.0 (Paused: Game Mode)"));
                 }
                 else if (_monitor.LastPauseWasCpu)
                 {
-                    SetTrayText(string.Format(L10n.T("EyeDock v7.3 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v7.3 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
+                    SetTrayText(string.Format(L10n.T("EyeDock v8.0 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v8.0 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
                 }
                 else
                 {
-                    SetTrayText(L10n.T("EyeDock v7.3 (متوقف مؤقتاً)", "EyeDock v7.3 (Paused)"));
+                    SetTrayText(L10n.T("EyeDock v8.0 (متوقف مؤقتاً)", "EyeDock v8.0 (Paused)"));
                 }
             }
             else
             {
-                SetTrayText(string.Format("EyeDock v7.3 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                SetTrayText(string.Format("EyeDock v8.0 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
                 if (!_store.IsScanning && _statusLabel != null)
                 {
                     if (_eyeSettings.CpuGuardEnabled)
@@ -10314,6 +11435,7 @@ namespace EyeDock
             _reopenStudioOnStart = reopenStudio;
             _reopenCategoryOnStart = reopenCategory;
             _store = new FileIndexStore();
+            _vault = new VaultStore(_store.DataDir);
             HeadRenderer.RegisterCustomFaceProvider(
                 delegate(string key) { return _store.GetCustomFaceById(key); },
                 delegate(string key) { return _store.GetCustomFaceImagePath(key); });
@@ -10326,7 +11448,7 @@ namespace EyeDock
             L10n.SetLanguage(_eyeSettings.Language);
             SyncMonitorSettings();
 
-            Text = "EyeDock v7.3";
+            Text = "EyeDock v8.0";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -10365,6 +11487,8 @@ namespace EyeDock
             _eyeCareTimer.Interval = 1000;
             _eyeCareTimer.Tick += OnEyeCareSecondTick;
             _eyeCareTimer.Start();
+
+            try { SystemEvents.SessionSwitch += OnWindowsSessionSwitch; } catch { }
 
             _multiClickResolveTimer = new System.Windows.Forms.Timer();
             _multiClickResolveTimer.Interval = 400;
@@ -10424,7 +11548,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            SetTrayText(string.Format(L10n.T("EyeDock v7.3 ({0} للبحث السريع)", "EyeDock v7.3 ({0} quick search)"), _activeHotkeyLabel));
+            SetTrayText(string.Format(L10n.T("EyeDock v8.0 ({0} للبحث السريع)", "EyeDock v8.0 ({0} quick search)"), _activeHotkeyLabel));
 
             // Safely reopen Studio or active category AFTER window handle exists (fixes BeginInvoke crash on language switch!)
             if (!_didReopenOnStart && (_reopenStudioOnStart || !string.IsNullOrEmpty(_reopenCategoryOnStart)))
@@ -10519,6 +11643,21 @@ namespace EyeDock
             ResetIdleActivity();
             if (_expanded)
             {
+                if (_vaultLockOverlay != null && _vaultLockOverlay.Visible)
+                {
+                    if (keyData == Keys.Escape)
+                    {
+                        Collapse();
+                        return true;
+                    }
+                    if (keyData == Keys.Enter)
+                    {
+                        SubmitVaultPasswordAction();
+                        return true;
+                    }
+                    return base.ProcessCmdKey(ref msg, keyData);
+                }
+
                 if (_noteEditorOverlay != null && _noteEditorOverlay.Visible)
                 {
                     if (keyData == Keys.Escape)
@@ -10644,12 +11783,15 @@ namespace EyeDock
                 _collapseTimer.Stop();
                 _eyeMasterAlpha = 1.0;
                 Opacity = 1.0;
-                if (!_expanded || _activeCategory != "shelf")
+                if (!_expanded || (_activeCategory != "shelf" && !(_activeCategory == "vault" && _vault.IsUnlocked)))
                 {
                     ExpandBar();
                     ShowCategory("shelf");
                 }
-                ShowFlashStatus(L10n.T("🧲 أفلت الملفات هنا لحفظها في الرف السريع!", "🧲 Drop files here to keep them on the Shelf!"), ColCyan);
+                if (_activeCategory == "vault" && _vault.IsUnlocked)
+                    ShowFlashStatus(L10n.T("🔐 أفلت الملفات هنا لتشفيرها وحفظها في الخزنة!", "🔐 Drop files here to encrypt & store in Vault!"), Color.FromArgb(16, 185, 129));
+                else
+                    ShowFlashStatus(L10n.T("🧲 أفلت الملفات هنا لحفظها في الرف السريع!", "🧲 Drop files here to keep them on the Shelf!"), ColCyan);
                 RefreshEyeOverlay();
             }
             else
@@ -10693,14 +11835,21 @@ namespace EyeDock
                 if (e.Data.GetDataPresent(DataFormats.FileDrop))
                 {
                     string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
-                    int count = _store.AddPathsToShelf(paths);
-                    if (count > 0)
+                    if (_activeCategory == "vault" && _vault.IsUnlocked)
                     {
-                        UpdateCounts();
-                        TriggerBlink();
-                        ShowCategory("shelf");
-                        RenderList();
-                        ShowFlashStatus(string.Format(L10n.T("🧲 تمت إضافة {0} إلى الرف السريع ✓", "🧲 Added {0} item(s) to Drop Shelf ✓"), count), ColCyan);
+                        AddPathsToVaultWithFeedback(paths);
+                    }
+                    else
+                    {
+                        int count = _store.AddPathsToShelf(paths);
+                        if (count > 0)
+                        {
+                            UpdateCounts();
+                            TriggerBlink();
+                            ShowCategory("shelf");
+                            RenderList();
+                            ShowFlashStatus(string.Format(L10n.T("🧲 تمت إضافة {0} إلى الرف السريع ✓", "🧲 Added {0} item(s) to Drop Shelf ✓"), count), ColCyan);
+                        }
                     }
                 }
                 else if (e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text))
@@ -10726,6 +11875,12 @@ namespace EyeDock
             if (_autoPaused)
             {
                 return;
+            }
+
+            // Auto-lock Vault after 3 minutes of inactivity
+            if (_vault != null && _vault.IsUnlocked && (DateTime.UtcNow - _vault.LastActivityUtc).TotalMinutes >= 3.0)
+            {
+                LockVaultAndRefresh();
             }
 
             if (_tempHidden)
@@ -11032,6 +12187,7 @@ namespace EyeDock
             _eyeMenu.Items.Add(L10n.T("🧲 فتح الرف السريع (Drop Shelf)", "🧲 Open Drop Shelf"), null, delegate { ExpandBar(); ShowCategory("shelf"); });
             _eyeMenu.Items.Add(L10n.T("📋 فتح الحافظة الذكية", "📋 Open Smart Clipboard"), null, delegate { ExpandBar(); ShowCategory("clipboard"); });
             _eyeMenu.Items.Add(L10n.T("📝 فتح الملاحظات السريعة", "📝 Open Quick Notes"), null, delegate { ExpandBar(); ShowCategory("notes"); });
+            _eyeMenu.Items.Add(L10n.T("🔐 فتح الخزنة الخاصة", "🔐 Open Private Vault"), null, delegate { ExpandBar(); ShowCategory("vault"); });
             _eyeMenu.Items.Add(L10n.T("➕ ملاحظة جديدة", "➕ New Quick Note"), null, delegate { ExpandBar(); ShowCategory("notes"); OpenNoteEditor(null); });
             _eyeMenu.Items.Add(L10n.T("👁️ استراحة راحة العين الآن (20 ثانية)", "👁️ Start Eye Break Now (20s)"), null, delegate { StartEyeCareBreak(); });
             _eyeMenu.Items.Add(new ToolStripSeparator());
@@ -11052,6 +12208,27 @@ namespace EyeDock
                 _itemMenu.Items.Clear();
                 if (_contextTargetItem == null) return;
                 IndexedItem target = _contextTargetItem;
+
+                if (target.ActionKind == CardActionKind.VaultItem)
+                {
+                    _itemMenu.Items.Add(L10n.T("🔓 فتح / تشغيل", "🔓 Open / Launch"), null, delegate { ActivateCardItem(target); });
+                    _itemMenu.Items.Add(L10n.T("👁 معاينة مشفّرة (F3)", "👁 Encrypted Quick Look (F3)"), null, delegate { OpenQuickLook(target); });
+                    _itemMenu.Items.Add(new ToolStripSeparator());
+                    _itemMenu.Items.Add(L10n.T("↩ استعادة لمكانه الأصلي", "↩ Restore to Original Path"), null, delegate { RestoreVaultItem(target, false); });
+                    _itemMenu.Items.Add(L10n.T("📤 تصدير إلى مكان آخر...", "📤 Export to Folder..."), null, delegate { RestoreVaultItem(target, true); });
+                    _itemMenu.Items.Add(new ToolStripSeparator());
+                    _itemMenu.Items.Add(L10n.T("🗑 حذف نهائياً من الخزنة", "🗑 Delete Permanently"), null, delegate
+                    {
+                        if (MessageBox.Show(this, string.Format(L10n.T("هل تريد حذف «{0}» نهائياً من الخزنة؟", "Permanently delete \"{0}\" from the Vault?"), target.Name), "EyeDock Vault", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                        {
+                            _vault.DeleteEntry(target.Path);
+                            UpdateCounts();
+                            RenderList();
+                            ShowFlashStatus(L10n.T("🗑 تم حذف العنصر من الخزنة", "🗑 Item deleted from Vault"), ColMuted);
+                        }
+                    });
+                    return;
+                }
 
                 if (target.ActionKind == CardActionKind.NoteItem)
                 {
@@ -11114,6 +12291,13 @@ namespace EyeDock
                 bool realDiskItem = !string.IsNullOrEmpty(target.Path) &&
                                     !target.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) &&
                                     (File.Exists(target.Path) || Directory.Exists(target.Path));
+                if (realDiskItem || (!string.IsNullOrEmpty(target.Path) && target.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)))
+                {
+                    _itemMenu.Items.Add(L10n.T("🔐 إرسال إلى الخزنة (Vault)", "🔐 Send to Vault"), null, delegate
+                    {
+                        SendItemToVaultFromCard(target);
+                    });
+                }
                 if (realDiskItem)
                 {
                     _itemMenu.Items.Add(L10n.T("📎 نسخ الملف للصق المباشر (Ctrl+Shift+C)", "📎 Copy File for Paste (Ctrl+Shift+C)"), null, delegate
@@ -11149,7 +12333,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            SetTrayText(L10n.T("EyeDock v7.3 (Alt+Space للبحث السريع)", "EyeDock v7.3 (Alt+Space quick search)"));
+            SetTrayText(L10n.T("EyeDock v8.0 (Alt+Space للبحث السريع)", "EyeDock v8.0 (Alt+Space quick search)"));
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -11394,7 +12578,7 @@ namespace EyeDock
             _barPanel.Controls.Add(langLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = L10n.T("جاهز • EyeDock v7.3 HD", "Ready • EyeDock v7.3 HD");
+            _statusLabel.Text = L10n.T("جاهز • EyeDock v8.0 HD", "Ready • EyeDock v8.0 HD");
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -11404,10 +12588,10 @@ namespace EyeDock
             _statusLabel.Location = new Point(DockW - 354, 8);
             _barPanel.Controls.Add(_statusLabel);
 
-            int catCount = FileIndexStore.Categories.Length; // 8 categories
-            int boxW = 79;
+            int catCount = FileIndexStore.Categories.Length; // 9 categories incl. Vault
+            int boxW = 77;
             int boxH = 53;
-            int gap = 4;
+            int gap = 3;
             int startX = (DockW - (catCount * boxW + (catCount - 1) * gap)) / 2;
 
             for (int i = 0; i < catCount; i++)
@@ -11663,6 +12847,7 @@ namespace EyeDock
 
             BuildQuickLookOverlay();
             BuildNoteEditorOverlay();
+            BuildVaultLockOverlay();
             RebuildFilterChips();
 
             Label footerLbl = new Label();
@@ -11778,7 +12963,7 @@ namespace EyeDock
             folderBtn.Size = new Size(104, 28);
             folderBtn.Click += delegate
             {
-                if (_previewItem != null && !_previewItem.Path.StartsWith("clip://") && !_previewItem.Path.StartsWith("note://"))
+                if (_previewItem != null && !_previewItem.Path.StartsWith("clip://") && !_previewItem.Path.StartsWith("note://") && !_previewItem.Path.StartsWith("vault://"))
                     RevealInExplorer(_previewItem.Path);
             };
             actionRow.Controls.Add(folderBtn);
@@ -11832,7 +13017,82 @@ namespace EyeDock
             _previewPicBox.Visible = false;
             _previewTextBox.Visible = false;
 
-            if (item.ActionKind == CardActionKind.NoteItem)
+            if (item.ActionKind == CardActionKind.VaultItem)
+            {
+                VaultEntry ve = _vault.GetEntryById(item.Path);
+                if (ve == null)
+                {
+                    _previewTextBox.Text = L10n.T("تعذّر قراءة العنصر (قد تكون الخزنة مقفلة).", "Could not read item (Vault may be locked).");
+                    _previewTextBox.Visible = true;
+                }
+                else if (ve.EntryKind == "IMAGE")
+                {
+                    try
+                    {
+                        byte[] imgBytes = _vault.DecryptEntryToMemory(ve.Id, 20 * 1024 * 1024);
+                        if (imgBytes != null)
+                        {
+                            using (MemoryStream ms = new MemoryStream(imgBytes))
+                            using (Image srcImg = Image.FromStream(ms, false, false))
+                            {
+                                _previewBitmap = new Bitmap(srcImg);
+                                _previewPicBox.Image = _previewBitmap;
+                                _previewPicBox.Visible = true;
+                                _previewMetaLbl.Text = string.Format(
+                                    L10n.T("🔐 صورة مشفّرة (فُكّت في الذاكرة فقط!)  •  {0} × {1} px  •  {2}",
+                                           "🔐 Encrypted image (memory-only preview!)  •  {0} × {1} px  •  {2}"),
+                                    srcImg.Width, srcImg.Height, FileIndexStore.FormatSize(ve.OriginalSize));
+                            }
+                            Array.Clear(imgBytes, 0, imgBytes.Length);
+                        }
+                        else
+                        {
+                            _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
+                            _previewPicBox.Visible = true;
+                            _previewMetaLbl.Text = L10n.T("صورة كبيرة — انقر فتح للعرض", "Large image — click Open to view");
+                        }
+                    }
+                    catch
+                    {
+                        _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
+                        _previewPicBox.Visible = true;
+                        _previewMetaLbl.Text = L10n.T("تعذرت معاينة الصورة المشفّرة", "Failed to preview encrypted image");
+                    }
+                }
+                else if (FileIndexStore.PreviewableTextExts.Contains(Path.GetExtension(ve.Name) ?? ""))
+                {
+                    try
+                    {
+                        byte[] txtBytes = _vault.DecryptEntryToMemory(ve.Id, 2 * 1024 * 1024);
+                        if (txtBytes != null)
+                        {
+                            _previewTextBox.Text = Encoding.UTF8.GetString(txtBytes);
+                            Array.Clear(txtBytes, 0, txtBytes.Length);
+                        }
+                        else
+                        {
+                            _previewTextBox.Text = L10n.T("الملف كبير للمعاينة المباشرة.", "File is too large for inline preview.");
+                        }
+                        _previewTextBox.Visible = true;
+                        _previewMetaLbl.Text = string.Format(L10n.T("🔐 ملف نصي مشفّر (AES-256)  •  {0}", "🔐 AES-256 Encrypted text  •  {0}"), FileIndexStore.FormatSize(ve.OriginalSize));
+                    }
+                    catch
+                    {
+                        _previewTextBox.Text = L10n.T("تعذرت قراءة الملف المشفّر.", "Failed to read encrypted file.");
+                        _previewTextBox.Visible = true;
+                    }
+                }
+                else
+                {
+                    _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
+                    _previewPicBox.Visible = true;
+                    _previewMetaLbl.Text = string.Format(
+                        L10n.T("🔐 عنصر مشفّر داخل الخزنة (AES-256)  •  الحجم: {0}\r\nالمسار الأصلي: {1}",
+                               "🔐 AES-256 Encrypted Vault Item  •  Size: {0}\r\nOriginal Path: {1}"),
+                        FileIndexStore.FormatSize(ve.OriginalSize), ve.OriginalPath ?? "");
+                }
+            }
+            else if (item.ActionKind == CardActionKind.NoteItem)
             {
                 string body = item.ExtraPayload ?? "";
                 _previewTextBox.Text = body;
@@ -12155,6 +13415,448 @@ namespace EyeDock
             _editingNoteId = null;
         }
 
+        // -- Encrypted Personal Vault Inline Lock / Setup / Windows Recovery Panel --
+
+        private void BuildVaultLockOverlay()
+        {
+            Color vaultEmerald = Color.FromArgb(16, 185, 129);
+            _vaultLockOverlay = new SmoothPanel();
+            _vaultLockOverlay.Size = new Size(DockW - 28, PanelH - 96);
+            _vaultLockOverlay.Location = new Point(14, 80);
+            _vaultLockOverlay.BackColor = Color.FromArgb(14, 18, 24);
+            _vaultLockOverlay.Visible = false;
+            _vaultLockOverlay.Paint += delegate(object s, PaintEventArgs e)
+            {
+                GraphicsHelper.DrawGlassSheet(e.Graphics, _vaultLockOverlay.Width, _vaultLockOverlay.Height, 16f, vaultEmerald, Color.FromArgb(120, vaultEmerald));
+            };
+
+            int cx = _vaultLockOverlay.Width / 2;
+            int boxW = 330;
+
+            Label iconLbl = new Label();
+            iconLbl.Text = "🔐";
+            iconLbl.Font = new Font("Segoe UI Emoji", 28f, FontStyle.Regular);
+            iconLbl.ForeColor = vaultEmerald;
+            iconLbl.BackColor = Color.Transparent;
+            iconLbl.TextAlign = ContentAlignment.MiddleCenter;
+            iconLbl.Size = new Size(80, 52);
+            iconLbl.Location = new Point(cx - 40, 26);
+            _vaultLockOverlay.Controls.Add(iconLbl);
+
+            _vaultTitleLbl = new Label();
+            _vaultTitleLbl.Font = new Font("Segoe UI", 12.2f, FontStyle.Bold);
+            _vaultTitleLbl.ForeColor = ColText;
+            _vaultTitleLbl.BackColor = Color.Transparent;
+            _vaultTitleLbl.RightToLeft = L10n.Rtl;
+            _vaultTitleLbl.TextAlign = ContentAlignment.MiddleCenter;
+            _vaultTitleLbl.Size = new Size(_vaultLockOverlay.Width - 40, 26);
+            _vaultTitleLbl.Location = new Point(20, 82);
+            _vaultLockOverlay.Controls.Add(_vaultTitleLbl);
+
+            _vaultDescLbl = new Label();
+            _vaultDescLbl.Font = new Font("Segoe UI", 8.6f, FontStyle.Regular);
+            _vaultDescLbl.ForeColor = ColMuted;
+            _vaultDescLbl.BackColor = Color.Transparent;
+            _vaultDescLbl.RightToLeft = L10n.Rtl;
+            _vaultDescLbl.TextAlign = ContentAlignment.MiddleCenter;
+            _vaultDescLbl.Size = new Size(_vaultLockOverlay.Width - 60, 38);
+            _vaultDescLbl.Location = new Point(30, 110);
+            _vaultLockOverlay.Controls.Add(_vaultDescLbl);
+
+            SmoothPanel passWrap = new SmoothPanel();
+            passWrap.Size = new Size(boxW, 34);
+            passWrap.Location = new Point(cx - boxW / 2, 156);
+            passWrap.BackColor = Color.Transparent;
+            passWrap.Paint += delegate(object s, PaintEventArgs e)
+            {
+                GraphicsHelper.FillAndStrokeRounded(e.Graphics, 0.5f, 0.5f, passWrap.Width - 1.5f, passWrap.Height - 1.5f, 10f, Color.FromArgb(24, 28, 38), Color.FromArgb(130, vaultEmerald), 1.1f);
+            };
+
+            _vaultPassBox = new TextBox();
+            _vaultPassBox.BorderStyle = BorderStyle.None;
+            _vaultPassBox.BackColor = Color.FromArgb(24, 28, 38);
+            _vaultPassBox.ForeColor = ColText;
+            _vaultPassBox.Font = new Font("Segoe UI", 10.2f, FontStyle.Bold);
+            _vaultPassBox.UseSystemPasswordChar = true;
+            _vaultPassBox.RightToLeft = L10n.Rtl;
+            _vaultPassBox.Size = new Size(boxW - 52, 22);
+            _vaultPassBox.Location = new Point(12, 7);
+            _vaultPassBox.GotFocus += delegate { _collapseTimer.Stop(); };
+            passWrap.Controls.Add(_vaultPassBox);
+
+            _vaultShowPwdBtn = new PillButton();
+            _vaultShowPwdBtn.Text = "👁";
+            _vaultShowPwdBtn.Font = new Font("Segoe UI Emoji", 8.5f, FontStyle.Regular);
+            _vaultShowPwdBtn.Size = new Size(32, 24);
+            _vaultShowPwdBtn.Location = new Point(boxW - 38, 5);
+            _vaultShowPwdBtn.CornerRadius = 7;
+            _vaultShowPwdBtn.Click += delegate
+            {
+                _vaultPwdShown = !_vaultPwdShown;
+                _vaultPassBox.UseSystemPasswordChar = !_vaultPwdShown;
+                if (_vaultConfirmBox != null) _vaultConfirmBox.UseSystemPasswordChar = !_vaultPwdShown;
+            };
+            passWrap.Controls.Add(_vaultShowPwdBtn);
+            _vaultLockOverlay.Controls.Add(passWrap);
+
+            _vaultConfirmWrap = new SmoothPanel();
+            _vaultConfirmWrap.Size = new Size(boxW, 34);
+            _vaultConfirmWrap.Location = new Point(cx - boxW / 2, 198);
+            _vaultConfirmWrap.BackColor = Color.Transparent;
+            _vaultConfirmWrap.Paint += delegate(object s, PaintEventArgs e)
+            {
+                GraphicsHelper.FillAndStrokeRounded(e.Graphics, 0.5f, 0.5f, _vaultConfirmWrap.Width - 1.5f, _vaultConfirmWrap.Height - 1.5f, 10f, Color.FromArgb(24, 28, 38), Color.FromArgb(95, vaultEmerald), 1.0f);
+            };
+
+            _vaultConfirmBox = new TextBox();
+            _vaultConfirmBox.BorderStyle = BorderStyle.None;
+            _vaultConfirmBox.BackColor = Color.FromArgb(24, 28, 38);
+            _vaultConfirmBox.ForeColor = ColText;
+            _vaultConfirmBox.Font = new Font("Segoe UI", 10.2f, FontStyle.Bold);
+            _vaultConfirmBox.UseSystemPasswordChar = true;
+            _vaultConfirmBox.RightToLeft = L10n.Rtl;
+            _vaultConfirmBox.Size = new Size(boxW - 24, 22);
+            _vaultConfirmBox.Location = new Point(12, 7);
+            _vaultConfirmBox.GotFocus += delegate { _collapseTimer.Stop(); };
+            _vaultConfirmWrap.Controls.Add(_vaultConfirmBox);
+            _vaultLockOverlay.Controls.Add(_vaultConfirmWrap);
+
+            _vaultErrLbl = new Label();
+            _vaultErrLbl.Font = new Font("Segoe UI", 8.4f, FontStyle.Bold);
+            _vaultErrLbl.ForeColor = Color.FromArgb(255, 118, 112);
+            _vaultErrLbl.BackColor = Color.Transparent;
+            _vaultErrLbl.RightToLeft = L10n.Rtl;
+            _vaultErrLbl.TextAlign = ContentAlignment.MiddleCenter;
+            _vaultErrLbl.Size = new Size(_vaultLockOverlay.Width - 40, 22);
+            _vaultErrLbl.Location = new Point(20, 238);
+            _vaultLockOverlay.Controls.Add(_vaultErrLbl);
+
+            _vaultPrimaryBtn = new PillButton();
+            _vaultPrimaryBtn.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
+            _vaultPrimaryBtn.Size = new Size(216, 36);
+            _vaultPrimaryBtn.Location = new Point(cx - 108, 266);
+            _vaultPrimaryBtn.CornerRadius = 12;
+            _vaultPrimaryBtn.FillColor = Color.FromArgb(16, 72, 54);
+            _vaultPrimaryBtn.BorderColor = vaultEmerald;
+            _vaultPrimaryBtn.TextColor = Color.White;
+            _vaultPrimaryBtn.Click += delegate { SubmitVaultPasswordAction(); };
+            _vaultLockOverlay.Controls.Add(_vaultPrimaryBtn);
+
+            _vaultForgotBtn = new PillButton();
+            _vaultForgotBtn.Text = L10n.T("🔑 نسيت كلمة السر؟ (استعادة بكلمة مرور ويندوز)", "🔑 Forgot Password? (Recover w/ Windows Password)");
+            _vaultForgotBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _vaultForgotBtn.Size = new Size(320, 30);
+            _vaultForgotBtn.Location = new Point(cx - 160, 310);
+            _vaultForgotBtn.CornerRadius = 10;
+            _vaultForgotBtn.FillColor = Color.FromArgb(26, 32, 46);
+            _vaultForgotBtn.BorderColor = ColAccent;
+            _vaultForgotBtn.TextColor = Color.FromArgb(168, 214, 255);
+            _vaultForgotBtn.Click += delegate { OnVaultForgotPasswordClick(); };
+            _vaultLockOverlay.Controls.Add(_vaultForgotBtn);
+
+            _vaultSkipResetBtn = new PillButton();
+            _vaultSkipResetBtn.Text = L10n.T("تخطّي وفتح الخزنة الآن ←", "Skip & Open Vault Now →");
+            _vaultSkipResetBtn.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            _vaultSkipResetBtn.Size = new Size(210, 28);
+            _vaultSkipResetBtn.Location = new Point(cx - 105, 310);
+            _vaultSkipResetBtn.CornerRadius = 10;
+            _vaultSkipResetBtn.Visible = false;
+            _vaultSkipResetBtn.Click += delegate
+            {
+                _vaultLockOverlay.Visible = false;
+                UpdateCounts();
+                RebuildFilterChips();
+                RenderList();
+            };
+            _vaultLockOverlay.Controls.Add(_vaultSkipResetBtn);
+
+            _dropdownPanel.Controls.Add(_vaultLockOverlay);
+        }
+
+        private void ShowVaultLockOverlay(int mode)
+        {
+            if (_vaultLockOverlay == null) return;
+            CloseQuickLook();
+            CloseNoteEditor();
+            _vaultUiMode = mode;
+            _vaultPwdShown = false;
+            _vaultPassBox.UseSystemPasswordChar = true;
+            _vaultConfirmBox.UseSystemPasswordChar = true;
+            _vaultPassBox.Text = "";
+            _vaultConfirmBox.Text = "";
+            _vaultErrLbl.Text = "";
+
+            if (mode == 0)
+            {
+                _vaultTitleLbl.Text = L10n.T("إنشاء كلمة سر للخزنة الخاصة", "Create Your Private Vault Password");
+                _vaultDescLbl.Text = L10n.T(
+                    "احفظ ملفاتك وصورك وتطبيقاتك مشفّرة (AES-256).\r\nأدخل كلمة السر الجديدة ثم أعد كتابتها بالأسفل (4 أحرف على الأقل).",
+                    "Protect files, photos & apps with AES-256 encryption.\r\nEnter & confirm your new password below (min 4 characters).");
+                _vaultConfirmWrap.Visible = true;
+                _vaultPrimaryBtn.Text = L10n.T("✨ إنشاء وفتح الخزنة", "✨ Create & Unlock Vault");
+                _vaultForgotBtn.Visible = false;
+                _vaultSkipResetBtn.Visible = false;
+            }
+            else if (mode == 1)
+            {
+                _vaultTitleLbl.Text = L10n.T("الخزنة مقفلة", "Vault is Locked");
+                _vaultDescLbl.Text = L10n.T(
+                    "أدخل كلمة سر الخزنة لعرض ملفاتك وصورك وتطبيقاتك المحمية.",
+                    "Enter your Vault password to access protected files, photos & apps.");
+                _vaultConfirmWrap.Visible = false;
+                _vaultPrimaryBtn.Text = L10n.T("🔓 فتح الخزنة", "🔓 Unlock Vault");
+                _vaultForgotBtn.Visible = true;
+                _vaultSkipResetBtn.Visible = false;
+            }
+            else
+            {
+                _vaultTitleLbl.Text = L10n.T("تعيين كلمة سر جديدة للخزنة", "Set a New Vault Password");
+                _vaultDescLbl.Text = L10n.T(
+                    "✅ تم التحقق من حساب ويندوز بنجاح!\r\nيمكنك تعيين كلمة سر جديدة للخزنة أو التخطّي لفتح واستعادة ملفاتك مباشرةً.",
+                    "✅ Windows account verified!\r\nSet a new Vault password below, or skip to open & restore your files.");
+                _vaultConfirmWrap.Visible = true;
+                _vaultPrimaryBtn.Text = L10n.T("💾 حفظ الكلمة الجديدة", "💾 Save New Password");
+                _vaultForgotBtn.Visible = false;
+                _vaultSkipResetBtn.Visible = true;
+            }
+
+            _vaultLockOverlay.Visible = true;
+            _vaultLockOverlay.BringToFront();
+            _vaultLockOverlay.Invalidate();
+            _collapseTimer.Stop();
+            Activate();
+            _vaultPassBox.Focus();
+        }
+
+        private void SubmitVaultPasswordAction()
+        {
+            string p1 = _vaultPassBox.Text ?? "";
+            string p2 = _vaultConfirmBox.Text ?? "";
+            _vaultErrLbl.ForeColor = Color.FromArgb(255, 118, 112);
+
+            if (_vaultUiMode == 1)
+            {
+                if (p1.Length == 0)
+                {
+                    _vaultErrLbl.Text = L10n.T("أدخل كلمة السر أولاً.", "Please enter your password.");
+                    return;
+                }
+                if (_vault.UnlockWithPassword(p1))
+                {
+                    _vaultPassBox.Text = "";
+                    _vaultLockOverlay.Visible = false;
+                    UpdateCounts();
+                    RebuildFilterChips();
+                    RenderList();
+                    ShowFlashStatus(L10n.T("🔓 تم فتح الخزنة بنجاح ✓", "🔓 Vault unlocked ✓"), Color.FromArgb(16, 185, 129));
+                }
+                else
+                {
+                    _vaultErrLbl.Text = L10n.T("❌ كلمة السر غير صحيحة — حاول مجدداً أو استخدم استعادة ويندوز.", "❌ Incorrect password — try again or recover with Windows.");
+                    _vaultPassBox.SelectAll();
+                }
+                return;
+            }
+
+            if (p1.Length < 4)
+            {
+                _vaultErrLbl.Text = L10n.T("يجب أن تكون كلمة السر 4 أحرف على الأقل.", "Password must be at least 4 characters.");
+                return;
+            }
+            if (!string.Equals(p1, p2, StringComparison.Ordinal))
+            {
+                _vaultErrLbl.Text = L10n.T("❌ كلمتا السر غير متطابقتين.", "❌ Passwords do not match.");
+                return;
+            }
+
+            bool ok = (_vaultUiMode == 0) ? _vault.SetupNewVault(p1) : _vault.ChangePassword(p1);
+            if (ok)
+            {
+                _vaultPassBox.Text = "";
+                _vaultConfirmBox.Text = "";
+                _vaultLockOverlay.Visible = false;
+                UpdateCounts();
+                RebuildFilterChips();
+                RenderList();
+                ShowFlashStatus(
+                    _vaultUiMode == 0
+                        ? L10n.T("🔐 تم إنشاء الخزنة وتأمينها بنجاح! ✓", "🔐 Vault created & secured! ✓")
+                        : L10n.T("🔑 تم تغيير كلمة سر الخزنة بنجاح! ✓", "🔑 Vault password updated! ✓"),
+                    Color.FromArgb(16, 185, 129));
+            }
+            else
+            {
+                _vaultErrLbl.Text = L10n.T("تعذّر حفظ كلمة السر.", "Could not save password.");
+            }
+        }
+
+        private void OnVaultForgotPasswordClick()
+        {
+            _collapseTimer.Stop();
+            _vaultErrLbl.Text = "";
+            string err;
+            bool verified = _vault.VerifyCurrentWindowsPasswordAndUnlock(Handle, out err);
+            if (verified)
+            {
+                UpdateCounts();
+                ShowVaultLockOverlay(2);
+                ShowFlashStatus(L10n.T("✅ تم التحقق من ويندوز واستعادة الخزنة!", "✅ Windows verified — Vault recovered!"), Color.FromArgb(16, 185, 129));
+            }
+            else if (!string.IsNullOrEmpty(err))
+            {
+                _vaultErrLbl.ForeColor = Color.FromArgb(255, 118, 112);
+                _vaultErrLbl.Text = err;
+            }
+        }
+
+        private void LockVaultAndRefresh()
+        {
+            _vault.LockVault();
+            CloseQuickLook();
+            UpdateCounts();
+            if (_expanded && _activeCategory == "vault")
+            {
+                RebuildFilterChips();
+                ShowVaultLockOverlay(_vault.IsConfigured ? 1 : 0);
+            }
+            ShowFlashStatus(L10n.T("🔒 تم قفل الخزنة ومسح الملفات المؤقتة", "🔒 Vault locked & temp files wiped"), Color.FromArgb(16, 185, 129));
+        }
+
+        private void OnWindowsSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionLock && _vault != null && _vault.IsUnlocked)
+            {
+                try
+                {
+                    if (IsHandleCreated && !IsDisposed)
+                        BeginInvoke((MethodInvoker)delegate { if (!IsDisposed) LockVaultAndRefresh(); });
+                    else
+                        _vault.LockVault();
+                }
+                catch { _vault.LockVault(); }
+            }
+        }
+
+        private void SendItemToVaultFromCard(IndexedItem target)
+        {
+            if (target == null || string.IsNullOrEmpty(target.Path)) return;
+            if (!_vault.IsUnlocked)
+            {
+                ExpandBar();
+                ShowCategory("vault");
+                ShowFlashStatus(L10n.T("🔐 افتح الخزنة أولاً لإضافة الملف إليها", "🔐 Unlock the Vault first to add this item"), Color.FromArgb(245, 158, 11));
+                return;
+            }
+            string err;
+            if (_vault.AddPath(target.Path, target.Name, out err))
+            {
+                UpdateCounts();
+                if (_activeCategory == "vault") RenderList();
+                ShowFlashStatus(string.Format(L10n.T("🔐 تم تشفير وحفظ «{0}» في الخزنة ✓", "🔐 Encrypted & saved \"{0}\" to Vault ✓"), target.Name), Color.FromArgb(16, 185, 129));
+            }
+            else
+            {
+                ShowFlashStatus(L10n.T("فشل الإضافة للخزنة: ", "Vault add failed: ") + err, ColDanger);
+            }
+        }
+
+        private void AddPathsToVaultWithFeedback(string[] paths)
+        {
+            if (paths == null || paths.Length == 0) return;
+            int added = 0;
+            string lastErr = "";
+            for (int i = 0; i < paths.Length; i++)
+            {
+                string err;
+                if (_vault.AddPath(paths[i], null, out err)) added++;
+                else lastErr = err;
+            }
+            if (added > 0)
+            {
+                UpdateCounts();
+                TriggerBlink();
+                RenderList();
+                ShowFlashStatus(string.Format(L10n.T("🔐 تم تشفير وحفظ {0} عنصر داخل الخزنة ✓", "🔐 Encrypted & saved {0} item(s) to Vault ✓"), added), Color.FromArgb(16, 185, 129));
+            }
+            else if (lastErr.Length > 0)
+            {
+                ShowFlashStatus(lastErr, ColDanger);
+            }
+        }
+
+        private void RestoreVaultItem(IndexedItem item, bool pickDestination)
+        {
+            VaultEntry ve = _vault.GetEntryById(item.Path);
+            if (ve == null) return;
+            string dest = ve.OriginalPath;
+
+            if (pickDestination || string.IsNullOrEmpty(dest) || (ve.EntryKind == "APP" && string.IsNullOrEmpty(ve.BlobFileName)))
+            {
+                if (string.IsNullOrEmpty(ve.BlobFileName))
+                {
+                    _vault.DeleteEntry(ve.Id);
+                    UpdateCounts();
+                    RenderList();
+                    return;
+                }
+                _collapseTimer.Stop();
+                if (ve.EntryKind == "DIR_ZIP")
+                {
+                    using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                    {
+                        fbd.Description = L10n.T("اختر مجلداً لاستعادة المجلد المشفّر إليه", "Choose a folder to restore into");
+                        if (fbd.ShowDialog(this) != DialogResult.OK) return;
+                        dest = Path.Combine(fbd.SelectedPath, ve.Name);
+                    }
+                }
+                else
+                {
+                    using (SaveFileDialog sfd = new SaveFileDialog())
+                    {
+                        sfd.FileName = ve.Name;
+                        sfd.Title = L10n.T("اختر مكان استعادة الملف", "Choose restore destination");
+                        if (sfd.ShowDialog(this) != DialogResult.OK) return;
+                        dest = sfd.FileName;
+                    }
+                }
+            }
+
+            string err;
+            if (_vault.RestoreEntryToPath(ve.Id, dest, false, out err))
+            {
+                ShowFlashStatus(string.Format(L10n.T("↩ تمت استعادة «{0}» بنجاح ✓", "↩ Restored \"{0}\" ✓"), ve.Name), Color.FromArgb(16, 185, 129));
+            }
+            else
+            {
+                ShowFlashStatus(L10n.T("فشل الاستعادة: ", "Restore failed: ") + err, ColDanger);
+            }
+        }
+
+        private void RestoreAllVaultItems()
+        {
+            if (!_vault.IsUnlocked) return;
+            List<IndexedItem> all = _vault.QueryVaultItems("");
+            if (all.Count == 0) return;
+
+            _collapseTimer.Stop();
+            using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+            {
+                fbd.Description = L10n.T("اختر مجلداً لاستعادة جميع ملفات الخزنة إليه", "Choose a folder to restore all Vault files into");
+                if (fbd.ShowDialog(this) != DialogResult.OK) return;
+
+                int okCount = 0;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    VaultEntry ve = _vault.GetEntryById(all[i].Path);
+                    if (ve == null || string.IsNullOrEmpty(ve.BlobFileName)) continue;
+                    string dst = Path.Combine(fbd.SelectedPath, ve.Name);
+                    string err;
+                    if (_vault.RestoreEntryToPath(ve.Id, dst, false, out err)) okCount++;
+                }
+                ShowFlashStatus(string.Format(L10n.T("↩ تمت استعادة {0} ملف بنجاح ✓", "↩ Restored {0} file(s) ✓"), okCount), Color.FromArgb(16, 185, 129));
+            }
+        }
+
         // -- Customization Studio v6.2 (22 Ultra-HD Eyes + 1/2 Pair Mode + Macro Zoom + 6 Sizes + Dynamic CPU Guard) --
 
         private void BuildCustomizePanel()
@@ -12223,7 +13925,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(eyesTabBtn);
 
             Label head = new Label();
-            head.Text = L10n.T("🎨 إعدادات الشكل — v7.3", "🎨 Appearance Settings — v7.3");
+            head.Text = L10n.T("🎨 إعدادات الشكل — v8.0", "🎨 Appearance Settings — v8.0");
             head.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
@@ -13053,6 +14755,66 @@ namespace EyeDock
                 };
                 _filterBar.Controls.Add(clearClip);
             }
+            else if (_activeCategory == "vault" && !_searchAllCategories)
+            {
+                Color vaultEmerald = Color.FromArgb(16, 185, 129);
+                if (_vault.IsUnlocked)
+                {
+                    PillButton addVaultFileBtn = CreateChip(L10n.T("➕ إضافة ملف", "➕ Add File"), true, vaultEmerald);
+                    addVaultFileBtn.Click += delegate
+                    {
+                        _collapseTimer.Stop();
+                        using (OpenFileDialog ofd = new OpenFileDialog())
+                        {
+                            ofd.Multiselect = true;
+                            ofd.Title = L10n.T("اختر ملفات أو صور أو تطبيقات لإضافتها إلى الخزنة", "Select files, images or apps to add to Vault");
+                            if (ofd.ShowDialog(this) == DialogResult.OK)
+                            {
+                                AddPathsToVaultWithFeedback(ofd.FileNames);
+                            }
+                        }
+                    };
+                    _filterBar.Controls.Add(addVaultFileBtn);
+
+                    PillButton addVaultDirBtn = CreateChip(L10n.T("📁 مجلد", "📁 Folder"), false, vaultEmerald);
+                    addVaultDirBtn.Click += delegate
+                    {
+                        _collapseTimer.Stop();
+                        using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                        {
+                            fbd.Description = L10n.T("اختر مجلداً لتشفيره وحفظه في الخزنة", "Choose a folder to encrypt & save in Vault");
+                            if (fbd.ShowDialog(this) == DialogResult.OK)
+                            {
+                                AddPathsToVaultWithFeedback(new string[] { fbd.SelectedPath });
+                            }
+                        }
+                    };
+                    _filterBar.Controls.Add(addVaultDirBtn);
+
+                    PillButton moveToggleBtn = CreateChip(
+                        _vault.MoveOriginalOnAdd ? L10n.T("🗑 حذف الأصل: مفعّل", "🗑 Move: ON") : L10n.T("نسخ فقط", "Copy Only"),
+                        _vault.MoveOriginalOnAdd,
+                        _vault.MoveOriginalOnAdd ? ColDanger : ColMuted);
+                    moveToggleBtn.Click += delegate
+                    {
+                        _vault.MoveOriginalOnAdd = !_vault.MoveOriginalOnAdd;
+                        RebuildFilterChips();
+                    };
+                    _filterBar.Controls.Add(moveToggleBtn);
+
+                    PillButton chgPwdBtn = CreateChip(L10n.T("🔑 كلمة السر", "🔑 Password"), false, ColAccent);
+                    chgPwdBtn.Click += delegate { ShowVaultLockOverlay(2); };
+                    _filterBar.Controls.Add(chgPwdBtn);
+
+                    PillButton restoreAllBtn = CreateChip(L10n.T("↩ استعادة الكل", "↩ Restore All"), false, ColCyan);
+                    restoreAllBtn.Click += delegate { RestoreAllVaultItems(); };
+                    _filterBar.Controls.Add(restoreAllBtn);
+
+                    PillButton lockBtn = CreateChip(L10n.T("🔒 قفل", "🔒 Lock"), false, Color.FromArgb(245, 158, 11));
+                    lockBtn.Click += delegate { LockVaultAndRefresh(); };
+                    _filterBar.Controls.Add(lockBtn);
+                }
+            }
             else if (_activeCategory == "notes" && !_searchAllCategories)
             {
                 Color noteGold = Color.FromArgb(234, 179, 8);
@@ -13649,6 +15411,7 @@ namespace EyeDock
             if (_searchBox.Focused && _searchBox.Text.Trim().Length > 0) return;
             if (_previewOverlay != null && _previewOverlay.Visible) return;
             if (_noteEditorOverlay != null && _noteEditorOverlay.Visible) return;
+            if (_vaultLockOverlay != null && _vaultLockOverlay.Visible && (_vaultPassBox.Focused || _vaultConfirmBox.Focused)) return;
             Collapse();
         }
 
@@ -13716,6 +15479,7 @@ namespace EyeDock
 
             CloseQuickLook();
             CloseNoteEditor();
+            if (_vaultLockOverlay != null) _vaultLockOverlay.Visible = false;
             _customizeOpen = false;
             _activeCategory = key;
             _searchBox.Text = "";
@@ -13728,12 +15492,38 @@ namespace EyeDock
             _activeExtFilter = "ALL";
             RebuildFilterChips();
             UpdateLayoutBounds();
+
+            if (key == "vault" && !_vault.IsUnlocked)
+            {
+                ShowVaultLockOverlay(_vault.IsConfigured ? 1 : 0);
+                return;
+            }
             RenderList();
         }
 
         private void RenderList()
         {
             if (string.IsNullOrEmpty(_activeCategory)) return;
+
+            if (_activeCategory == "vault" && !_searchAllCategories)
+            {
+                if (!_vault.IsUnlocked)
+                {
+                    _panelHintLabel.Text = L10n.T("الخزنة مقفلة • مشفّرة بـ AES-256", "Vault locked • AES-256 encrypted");
+                    ShowVaultLockOverlay(_vault.IsConfigured ? 1 : 0);
+                    return;
+                }
+                List<IndexedItem> vItems = _vault.QueryVaultItems(_searchBox.Text);
+                _panelHintLabel.Text = string.Format(
+                    L10n.T("الخزنة ({0}) • اسحب أي ملف هنا لتشفيره • نقرة للفتح • يمين للاستعادة أو الحذف",
+                           "Vault ({0}) • Drop files to encrypt • Click to open • Right-click to restore"),
+                    vItems.Count);
+                string vEmpty = L10n.T(
+                    "🔐 الخزنة فارغة حالياً\r\nاضغط «➕ إضافة ملف» أو اسحب ملفاتك وصورك وتطبيقاتك وأفلتها هنا لتشفيرها وحمايتها بكلمة سر!",
+                    "🔐 Vault is empty\r\nClick '➕ Add File' or drag files, photos & apps here to encrypt and lock them!");
+                _cardList.SetData(vItems, new HashSet<string>(), vEmpty, false);
+                return;
+            }
 
             List<IndexedItem> items = _store.QueryItems(
                 _activeCategory, _searchAllCategories, _searchBox.Text, _activeDriveFilter, _activeExtFilter, _activeSortMode);
@@ -13820,6 +15610,24 @@ namespace EyeDock
         private void ActivateCardItem(IndexedItem item)
         {
             if (item == null) return;
+
+            if (item.ActionKind == CardActionKind.VaultItem)
+            {
+                VaultEntry ve = _vault.GetEntryById(item.Path);
+                if (ve == null) return;
+                if (ve.EntryKind == "IMAGE" && ve.OriginalSize <= 20 * 1024 * 1024)
+                {
+                    OpenQuickLook(item);
+                    return;
+                }
+                string tmpOut = _vault.DecryptEntryToTempFile(ve.Id);
+                if (!string.IsNullOrEmpty(tmpOut))
+                {
+                    OpenPath(tmpOut);
+                    ShowFlashStatus(L10n.T("🔓 فُكّ التشفير مؤقتاً للعرض (يُمسح عند قفل الخزنة!)", "🔓 Decrypted temporarily (wiped on lock!)"), Color.FromArgb(16, 185, 129));
+                }
+                return;
+            }
 
             if (item.ActionKind == CardActionKind.NoteItem)
             {
@@ -13968,7 +15776,8 @@ namespace EyeDock
             {
                 if (string.IsNullOrEmpty(path) ||
                     path.StartsWith("clip://", StringComparison.OrdinalIgnoreCase) ||
-                    path.StartsWith("note://", StringComparison.OrdinalIgnoreCase))
+                    path.StartsWith("note://", StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith("vault://", StringComparison.OrdinalIgnoreCase))
                     return;
                 if (path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
                 {
@@ -14033,6 +15842,11 @@ namespace EyeDock
             Dictionary<string, int> counts = _store.GetCounts();
             foreach (KeyValuePair<string, Label> kv in _catCountLabels)
             {
+                if (kv.Key == "vault")
+                {
+                    kv.Value.Text = (_vault != null && _vault.IsUnlocked) ? _vault.ItemCount.ToString() : "🔒";
+                    continue;
+                }
                 int val;
                 counts.TryGetValue(kv.Key, out val);
                 kv.Value.Text = val.ToString();
@@ -14049,6 +15863,8 @@ namespace EyeDock
             _clipDebounceTimer.Stop();
             _eyeCareTimer.Stop();
             if (_multiClickResolveTimer != null) _multiClickResolveTimer.Stop();
+            try { SystemEvents.SessionSwitch -= OnWindowsSessionSwitch; } catch { }
+            if (_vault != null) _vault.LockVault();
             _store.StopRealtimeWatchers();
             DisposePreviewBitmap();
             if (_eyeOverlay != null && !_eyeOverlay.IsDisposed)
@@ -14113,7 +15929,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v7.3", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v8.0", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }

@@ -1,12 +1,12 @@
 <div align="center">
 
-# 👁️ EyeDock v7.3 — 22 Living Eyes + 34 Calibrated Heads + Custom Faces + 2x Hide / 3x+ Laugh
+# 👁️ EyeDock v8.0 — 22 Eyes + 34 Heads + Custom Faces + Encrypted Personal Vault (AES-256)
 
 **قائمتان مستقلتان: 22 عيناً حية (مفردة أو زوج متناسق) + 34 رأساً ثلاثي الأبعاد بعيون معايرة بدقة + إمكانية إضافة وجهك الشخصي (صورة مقصوصة جاهزة أو بقص تلقائي/بيضاوي)، مع تحكم كامل بالعيون والنوم وهز الرأس والضحك عند النقر مرتين+!**  
 *32-Bit Per-Pixel Alpha Floating Living Eyes (22), Calibrated Interactive 3D Heads (34), and Custom Human Face Studio with live eyes, skin-tone eyelids, head shake, double-click laugh, configurable sleep mode, Bilingual AR/EN UI & Quick Notes — Single-file Native Windows `.exe`, Zero Dependencies.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0A84FF?style=for-the-badge&logo=windows)
-![Version](https://img.shields.io/badge/Release-v7.3%20Custom%20Faces-30D158?style=for-the-badge)
+![Version](https://img.shields.io/badge/Release-v8.0%20Encrypted%20Vault-30D158?style=for-the-badge)
 ![Living Eyes](https://img.shields.io/badge/Eyes%20%2B%20Heads-22%20%2B%2034-BF5AF2?style=for-the-badge)
 ![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.0%25-FF9F0A?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-F43F5E?style=for-the-badge)
@@ -32,6 +32,16 @@
 ![EyeDock v6.0 Full 22-Eye Collection](./assets/eyedock_banner.png)
 
 </div>
+
+---
+
+## 🌟 ما الجديد في تحديث `v8.0`؟ | What's New in v8.0?
+
+- **🔐 خزنة خاصة مشفّرة (`خزنة` / `Vault`) — التبويب التاسع في الشريط الرئيسي:**
+  - احفظ **الملفات، الصور، الفيديوهات، المجلدات، والتطبيقات** داخل خزنة محمية بتشفير قوي حقيقي **`AES-256-CBC + HMAC-SHA256`** مع كلمة سر تنشئها بنفسك (`PBKDF2` بـ 100,000 دورة).
+  - **🔑 استعادة عند نسيان كلمة السر عبر كلمة مرور ويندوز:** عند الضغط على **`🔑 نسيت كلمة السر؟`** تظهر نافذة التحقق الأصلية من ويندوز لتأكيد كلمة مرور حساب ويندوز الحالي (مطابقة `SID` + مفتاح استعادة `DPAPI`)، ثم تعيين كلمة سر جديدة أو استعادة جميع ملفاتك فوراً بدون فقدان أي بيانات!
+  - **🛡️ خصوصية وأمان كامل:** معاينة الصور والنصوص المشفّرة **في الذاكرة فقط** دون كتابتها على القرص، مسح تلقائي للملفات المؤقتة عند القفل أو الإغلاق أو قفل شاشة ويندوز، وقفل تلقائي بعد 3 دقائق خمول.
+  - **دعم السحب والإفلات المباشر:** اسحب أي ملف أو مجلد داخل الخزنة المفتوحة لتشفيره فوراً، أو اضغط يمين على أي عنصر في أي تبويب ← **`🔐 إرسال إلى الخزنة`**.
 
 ---
 
