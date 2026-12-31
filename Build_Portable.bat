@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableDelayedExpansion
-title EyeDock v8.1 - Build Portable EXE
+title EyeDock v8.2 - Build Portable EXE
 color 0A
 
 echo ============================================================
-echo        EyeDock v8.1 - Portable Builder (No Install)
+echo        EyeDock v8.2 - Portable Builder (No Install)
 echo ============================================================
 echo.
 
@@ -24,7 +24,7 @@ if not defined CSC_EXE (
 
 taskkill /F /IM EyeDock.exe >nul 2>&1
 
-echo [*] Compiling portable EyeDock.exe v8.1 (embedding 34 3D heads)...
+echo [*] Compiling portable EyeDock.exe v8.2 (embedding 34 3D heads)...
 set "HEAD_RES="
 for %%F in ("%~dp0assets\heads\*.png") do (
     set "HEAD_RES=!HEAD_RES! /resource:"%%~fF",EyeDock.Heads.%%~nxF"

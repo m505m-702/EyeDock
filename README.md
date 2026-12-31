@@ -1,12 +1,12 @@
 <div align="center">
 
-# 👁️ EyeDock v8.1 — 22 Eyes + 34 Heads + Custom Faces + Vault w/ Live In-Vault Previews
+# 👁️ EyeDock v8.2 — 22 Eyes + 34 Heads + Custom Faces + Stealth Encrypted Vault
 
 **قائمتان مستقلتان: 22 عيناً حية (مفردة أو زوج متناسق) + 34 رأساً ثلاثي الأبعاد بعيون معايرة بدقة + إمكانية إضافة وجهك الشخصي (صورة مقصوصة جاهزة أو بقص تلقائي/بيضاوي)، مع تحكم كامل بالعيون والنوم وهز الرأس والضحك عند النقر مرتين+!**  
 *32-Bit Per-Pixel Alpha Floating Living Eyes (22), Calibrated Interactive 3D Heads (34), and Custom Human Face Studio with live eyes, skin-tone eyelids, head shake, double-click laugh, configurable sleep mode, Bilingual AR/EN UI & Quick Notes — Single-file Native Windows `.exe`, Zero Dependencies.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0A84FF?style=for-the-badge&logo=windows)
-![Version](https://img.shields.io/badge/Release-v8.1%20Vault%20Previews-30D158?style=for-the-badge)
+![Version](https://img.shields.io/badge/Release-v8.2%20Stealth%20Vault-30D158?style=for-the-badge)
 ![Living Eyes](https://img.shields.io/badge/Eyes%20%2B%20Heads-22%20%2B%2034-BF5AF2?style=for-the-badge)
 ![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.0%25-FF9F0A?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-F43F5E?style=for-the-badge)
@@ -32,6 +32,18 @@
 ![EyeDock v6.0 Full 22-Eye Collection](./assets/eyedock_banner.png)
 
 </div>
+
+---
+
+## 🌟 ما الجديد في تحديث `v8.2`؟ | What's New in v8.2?
+
+- **👻 إخفاء شامل من ويندوز والبحث بعد نقل الملف أو المجلد للخزنة:**
+  - عند نقل أي ملف أو صورة أو مجلد للخزنة يُحذف الأصل نهائياً (بدون سلة محذوفات) مع إشعار فوري لسطح المكتب وWindows Explorer (`SHChangeNotify`).
+  - مسح جميع اختصارات **`Recent`** المرتبطة بالملف/المجلد المنقول أو الملفات المؤقتة عند النقل وعند قفل الخزنة حتى لا يظهر في **بحث ويندوز**.
+  - وسم مجلدات **`vault_blobs`** و**`vault_temp`** وملف **`vault.json`** بـ `Hidden | System | NotContentIndexed` لمنع فهرستها تماماً.
+  - مسح شامل للمجلدات وكل ما بداخلها من فهرس البحث الداخلي، الرف، الحافظة الذكية، التثبيت، وكاش المصغّرات فور النقل!
+- **🔑 إصلاح التحقق بحساب ويندوز على Windows 11 (`UserConsentVerifier`):** يدعم الآن **Windows Hello (PIN / بصمة / وجه) + كلمة مرور ويندوز** ويفتح الخزنة مباشرةً فور التحقق.
+- **✂ السحب والإفلات المباشر بالنقل (`Move`):** اسحب الملف أو المجلد مباشرة فوق تبويب **`🔐 خزنة`** أو داخله ليُنقَل ويُشفَّر ويُخفى فوراً!
 
 ---
 

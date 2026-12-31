@@ -1,4 +1,4 @@
-﻿// EyeDock v8.1 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
+﻿// EyeDock v8.2 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -705,6 +705,14 @@ namespace EyeDock
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern int SHEmptyRecycleBin(IntPtr hwnd, string pszRootPath, uint dwFlags);
+
+        public const uint SHCNE_DELETE = 0x00000004;
+        public const uint SHCNE_RMDIR = 0x00000010;
+        public const uint SHCNE_UPDATEDIR = 0x00001000;
+        public const uint SHCNF_PATHW = 0x0005;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern void SHChangeNotify(uint wEventId, uint uFlags, string dwItem1, IntPtr dwItem2);
 
         [DllImport("gdi32.dll")]
         public static extern bool DeleteObject(IntPtr hObject);
@@ -6393,6 +6401,33 @@ namespace EyeDock
             }
         }
 
+        public static void RemovePathFromCache(string path, bool isDir)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            string prefix = path.TrimEnd('\\', '/') + "\\";
+            lock (CacheLock)
+            {
+                List<string> toRemove = new List<string>();
+                foreach (KeyValuePair<string, Bitmap> kv in Cache)
+                {
+                    if (string.Equals(kv.Key, path, StringComparison.OrdinalIgnoreCase) ||
+                        (isDir && kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        toRemove.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < toRemove.Count; i++)
+                {
+                    Bitmap old;
+                    if (Cache.TryGetValue(toRemove[i], out old))
+                    {
+                        Cache.Remove(toRemove[i]);
+                        try { if (old != null) old.Dispose(); } catch { }
+                    }
+                }
+            }
+        }
+
         public static Bitmap ExtractLargePreview(string path, int targetSize)
         {
             if (string.IsNullOrEmpty(path)) return null;
@@ -8637,23 +8672,62 @@ namespace EyeDock
 
         public void RemoveMissing(string path)
         {
+            PurgePathCompletely(path, false);
+        }
+
+        public void PurgePathCompletely(string path, bool isDir)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            string norm = path.TrimEnd('\\', '/');
+            string prefix = norm + "\\";
+            bool changedIndex = false;
+            bool changedShelf = false;
+            bool changedClip = false;
+
+            Func<string, bool> matchPath = delegate(string candidate)
+            {
+                if (string.IsNullOrEmpty(candidate)) return false;
+                string cNorm = candidate.TrimEnd('\\', '/');
+                if (string.Equals(cNorm, norm, StringComparison.OrdinalIgnoreCase)) return true;
+                if (isDir && cNorm.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
+            };
+
             lock (_sync)
             {
                 foreach (List<IndexedItem> list in _items.Values)
                 {
-                    list.RemoveAll(delegate(IndexedItem it)
-                    {
-                        return string.Equals(it.Path, path, StringComparison.OrdinalIgnoreCase);
-                    });
+                    int rem = list.RemoveAll(delegate(IndexedItem it) { return matchPath(it.Path); });
+                    if (rem > 0) changedIndex = true;
                 }
-                _shelfItems.RemoveAll(delegate(IndexedItem it)
+                int remShelf = _shelfItems.RemoveAll(delegate(IndexedItem it) { return matchPath(it.Path); });
+                if (remShelf > 0) changedShelf = true;
+
+                int remClip = _clipboardEntries.RemoveAll(delegate(ClipboardEntry ce)
                 {
-                    return string.Equals(it.Path, path, StringComparison.OrdinalIgnoreCase);
+                    return string.Equals(ce.Kind, "FILE", StringComparison.OrdinalIgnoreCase) && matchPath(ce.Content);
                 });
-                _usage.Remove(path);
-                _pinned.Remove(path);
+                if (remClip > 0) changedClip = true;
+
+                List<string> rmKeys = new List<string>();
+                foreach (string k in _pinned) { if (matchPath(k)) rmKeys.Add(k); }
+                for (int i = 0; i < rmKeys.Count; i++) { _pinned.Remove(rmKeys[i]); changedIndex = true; }
+
+                List<string> rmUsage = new List<string>();
+                foreach (string k in _usage.Keys) { if (matchPath(k)) rmUsage.Add(k); }
+                for (int i = 0; i < rmUsage.Count; i++) { _usage.Remove(rmUsage[i]); changedIndex = true; }
             }
-            ThreadPool.QueueUserWorkItem(delegate { Save(); SaveShelf(); });
+
+            ThumbnailProvider.RemovePathFromCache(norm, isDir);
+            if (changedIndex || changedShelf || changedClip)
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    if (changedIndex) Save();
+                    if (changedShelf) SaveShelf();
+                    if (changedClip) SaveClipboard();
+                });
+            }
         }
 
         public List<string> GetIndexedDrives()
@@ -9577,6 +9651,86 @@ namespace EyeDock
             catch { }
         }
 
+        private static void MarkHiddenNoIndex(string path, bool isDir)
+        {
+            try
+            {
+                if (isDir)
+                {
+                    if (!Directory.Exists(path)) return;
+                    FileAttributes a = File.GetAttributes(path);
+                    File.SetAttributes(path, a | FileAttributes.Hidden | FileAttributes.System | FileAttributes.NotContentIndexed);
+                }
+                else
+                {
+                    if (!File.Exists(path)) return;
+                    FileAttributes a = File.GetAttributes(path);
+                    File.SetAttributes(path, a | FileAttributes.Hidden | FileAttributes.System | FileAttributes.NotContentIndexed);
+                }
+            }
+            catch { }
+        }
+
+        public static void ScrubWindowsRecentForNames(IEnumerable<string> itemNames, string tempDirSubstring)
+        {
+            try
+            {
+                string recentDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Recent");
+                if (!Directory.Exists(recentDir)) return;
+
+                HashSet<string> matchStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (itemNames != null)
+                {
+                    foreach (string nm in itemNames)
+                    {
+                        if (string.IsNullOrEmpty(nm)) continue;
+                        string clean = nm.Trim();
+                        if (clean.Length >= 2)
+                        {
+                            matchStems.Add(clean);
+                            string stem = Path.GetFileNameWithoutExtension(clean);
+                            if (!string.IsNullOrEmpty(stem) && stem.Length >= 2) matchStems.Add(stem);
+                        }
+                    }
+                }
+
+                string subLower = string.IsNullOrEmpty(tempDirSubstring) ? null : tempDirSubstring.ToLowerInvariant();
+                string[] lnks = Directory.GetFiles(recentDir, "*.lnk");
+                for (int i = 0; i < lnks.Length; i++)
+                {
+                    string lnkPath = lnks[i];
+                    try
+                    {
+                        string lnkNameNoExt = Path.GetFileNameWithoutExtension(lnkPath) ?? "";
+                        bool shouldDelete = matchStems.Contains(lnkNameNoExt);
+
+                        if (!shouldDelete && subLower != null)
+                        {
+                            byte[] raw = File.ReadAllBytes(lnkPath);
+                            if (raw.Length < 65536)
+                            {
+                                string uni = Encoding.Unicode.GetString(raw).ToLowerInvariant();
+                                string asc = Encoding.ASCII.GetString(raw).ToLowerInvariant();
+                                if (uni.IndexOf(subLower, StringComparison.Ordinal) >= 0 ||
+                                    asc.IndexOf(subLower, StringComparison.Ordinal) >= 0)
+                                {
+                                    shouldDelete = true;
+                                }
+                            }
+                        }
+
+                        if (shouldDelete)
+                        {
+                            File.SetAttributes(lnkPath, FileAttributes.Normal);
+                            File.Delete(lnkPath);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
         private void SaveEnvelopeLocked()
         {
             if (_envelope == null) return;
@@ -9587,8 +9741,13 @@ namespace EyeDock
             {
                 ser.WriteObject(fs, _envelope);
             }
-            if (File.Exists(EnvelopePath)) File.Delete(EnvelopePath);
+            if (File.Exists(EnvelopePath))
+            {
+                try { File.SetAttributes(EnvelopePath, FileAttributes.Normal); } catch { }
+                File.Delete(EnvelopePath);
+            }
             File.Move(tmp, EnvelopePath);
+            MarkHiddenNoIndex(EnvelopePath, false);
         }
 
         private static byte[] RandomBytes(int count)
@@ -9909,6 +10068,7 @@ namespace EyeDock
                 _masterKey = master;
                 _entries = new List<VaultEntry>();
                 if (!Directory.Exists(BlobsDir)) Directory.CreateDirectory(BlobsDir);
+                MarkHiddenNoIndex(BlobsDir, true);
                 SaveManifestLocked();
                 TouchActivity();
                 return true;
@@ -10211,8 +10371,13 @@ namespace EyeDock
 
         public void LockVault()
         {
+            List<string> scrubNames = new List<string>();
             lock (_sync)
             {
+                for (int i = 0; i < _entries.Count; i++)
+                {
+                    if (!string.IsNullOrEmpty(_entries[i].Name)) scrubNames.Add(_entries[i].Name);
+                }
                 if (_masterKey != null)
                 {
                     Array.Clear(_masterKey, 0, _masterKey.Length);
@@ -10221,6 +10386,7 @@ namespace EyeDock
                 _entries.Clear();
             }
             WipeTempDecryptedFiles();
+            ScrubWindowsRecentForNames(scrubNames, "vault_temp");
         }
 
         public void WipeTempDecryptedFiles()
@@ -10228,6 +10394,7 @@ namespace EyeDock
             try
             {
                 if (!Directory.Exists(TempDir)) return;
+                ClearReadOnlyRecursive(TempDir, true);
                 Directory.Delete(TempDir, true);
             }
             catch { }
@@ -10319,6 +10486,7 @@ namespace EyeDock
             string id = Guid.NewGuid().ToString("N");
             string blobName = id + ".evlt";
             if (!Directory.Exists(BlobsDir)) Directory.CreateDirectory(BlobsDir);
+            MarkHiddenNoIndex(BlobsDir, true);
             string blobPath = Path.Combine(BlobsDir, blobName);
             string blobTmp = blobPath + ".tmp";
             string tempZip = null;
@@ -10366,6 +10534,7 @@ namespace EyeDock
 
                 if (File.Exists(blobPath)) File.Delete(blobPath);
                 File.Move(blobTmp, blobPath);
+                MarkHiddenNoIndex(blobPath, false);
 
                 VaultEntry entry = new VaultEntry();
                 entry.Id = id;
@@ -10402,6 +10571,15 @@ namespace EyeDock
                             if (isDir) Directory.Delete(path, true);
                             else File.Delete(path);
                             originalDeleted = true;
+
+                            // Immediately notify Windows Explorer/Desktop & scrub Windows Recent shortcuts so it disappears from search!
+                            try { NativeMethods.SHChangeNotify(isDir ? NativeMethods.SHCNE_RMDIR : NativeMethods.SHCNE_DELETE, NativeMethods.SHCNF_PATHW, path, IntPtr.Zero); } catch { }
+                            string parentDir = Path.GetDirectoryName(path.TrimEnd('\\', '/'));
+                            if (!string.IsNullOrEmpty(parentDir))
+                            {
+                                try { NativeMethods.SHChangeNotify(NativeMethods.SHCNE_UPDATEDIR, NativeMethods.SHCNF_PATHW, parentDir, IntPtr.Zero); } catch { }
+                            }
+                            ScrubWindowsRecentForNames(new string[] { name }, path);
                         }
                         catch
                         {
@@ -10526,7 +10704,10 @@ namespace EyeDock
             try
             {
                 string itemTempDir = Path.Combine(TempDir, ve.Id);
+                if (!Directory.Exists(TempDir)) Directory.CreateDirectory(TempDir);
+                MarkHiddenNoIndex(TempDir, true);
                 if (!Directory.Exists(itemTempDir)) Directory.CreateDirectory(itemTempDir);
+                MarkHiddenNoIndex(itemTempDir, true);
                 if (ve.EntryKind == "DIR_ZIP")
                 {
                     string tmpZip = Path.Combine(itemTempDir, ve.Id + ".zip");
@@ -10537,6 +10718,7 @@ namespace EyeDock
                     string outFolder = Path.Combine(itemTempDir, ve.Name);
                     if (Directory.Exists(outFolder)) Directory.Delete(outFolder, true);
                     ZipFile.ExtractToDirectory(tmpZip, outFolder);
+                    MarkHiddenNoIndex(outFolder, true);
                     try { File.Delete(tmpZip); } catch { }
                     return outFolder;
                 }
@@ -10547,6 +10729,7 @@ namespace EyeDock
                     {
                         DecryptFileStream(blobPath, fs, keyCopy);
                     }
+                    MarkHiddenNoIndex(outPath, false);
                     return outPath;
                 }
             }
@@ -10653,7 +10836,7 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v8.1 Bilingual Eyes, 34 Heads, Faces & Encrypted Vault
+    // Main Living EyeDock v8.2 Bilingual Eyes, 34 Heads, Faces & Encrypted Vault
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
@@ -11627,20 +11810,20 @@ namespace EyeDock
             {
                 if (_monitor.LastPauseWasGame)
                 {
-                    SetTrayText(L10n.T("EyeDock v8.1 (متوقف: وضع اللعب)", "EyeDock v8.1 (Paused: Game Mode)"));
+                    SetTrayText(L10n.T("EyeDock v8.2 (متوقف: وضع اللعب)", "EyeDock v8.2 (Paused: Game Mode)"));
                 }
                 else if (_monitor.LastPauseWasCpu)
                 {
-                    SetTrayText(string.Format(L10n.T("EyeDock v8.1 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v8.1 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
+                    SetTrayText(string.Format(L10n.T("EyeDock v8.2 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v8.2 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
                 }
                 else
                 {
-                    SetTrayText(L10n.T("EyeDock v8.1 (متوقف مؤقتاً)", "EyeDock v8.1 (Paused)"));
+                    SetTrayText(L10n.T("EyeDock v8.2 (متوقف مؤقتاً)", "EyeDock v8.2 (Paused)"));
                 }
             }
             else
             {
-                SetTrayText(string.Format("EyeDock v8.1 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                SetTrayText(string.Format("EyeDock v8.2 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
                 if (!_store.IsScanning && _statusLabel != null)
                 {
                     if (_eyeSettings.CpuGuardEnabled)
@@ -11706,7 +11889,7 @@ namespace EyeDock
             L10n.SetLanguage(_eyeSettings.Language);
             SyncMonitorSettings();
 
-            Text = "EyeDock v8.1";
+            Text = "EyeDock v8.2";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -11806,7 +11989,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            SetTrayText(string.Format(L10n.T("EyeDock v8.1 ({0} للبحث السريع)", "EyeDock v8.1 ({0} quick search)"), _activeHotkeyLabel));
+            SetTrayText(string.Format(L10n.T("EyeDock v8.2 ({0} للبحث السريع)", "EyeDock v8.2 ({0} quick search)"), _activeHotkeyLabel));
 
             // Safely reopen Studio or active category AFTER window handle exists (fixes BeginInvoke crash on language switch!)
             if (!_didReopenOnStart && (_reopenStudioOnStart || !string.IsNullOrEmpty(_reopenCategoryOnStart)))
@@ -12656,7 +12839,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            SetTrayText(L10n.T("EyeDock v8.1 (Alt+Space للبحث السريع)", "EyeDock v8.1 (Alt+Space quick search)"));
+            SetTrayText(L10n.T("EyeDock v8.2 (Alt+Space للبحث السريع)", "EyeDock v8.2 (Alt+Space quick search)"));
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -12901,7 +13084,7 @@ namespace EyeDock
             _barPanel.Controls.Add(langLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = L10n.T("جاهز • EyeDock v8.1 HD", "Ready • EyeDock v8.1 HD");
+            _statusLabel.Text = L10n.T("جاهز • EyeDock v8.2 HD", "Ready • EyeDock v8.2 HD");
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -14441,12 +14624,12 @@ namespace EyeDock
             }
             string err;
             bool deleted;
+            bool wasDir = Directory.Exists(target.Path);
             if (_vault.AddPath(target.Path, target.Name, true, out err, out deleted))
             {
                 if (deleted)
                 {
-                    _store.RemoveMissing(target.Path);
-                    _store.RemoveFromShelf(target.Path);
+                    _store.PurgePathCompletely(target.Path, wasDir);
                 }
                 UpdateCounts();
                 if (_activeCategory == "vault" || deleted) RenderList();
@@ -14478,14 +14661,14 @@ namespace EyeDock
             {
                 string err;
                 bool deleted;
+                bool wasDir = Directory.Exists(paths[i]);
                 if (_vault.AddPath(paths[i], null, forceMove, out err, out deleted))
                 {
                     added++;
                     if (deleted)
                     {
                         moved++;
-                        _store.RemoveMissing(paths[i]);
-                        _store.RemoveFromShelf(paths[i]);
+                        _store.PurgePathCompletely(paths[i], wasDir);
                     }
                     else if (!string.IsNullOrEmpty(err))
                     {
@@ -14653,7 +14836,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(eyesTabBtn);
 
             Label head = new Label();
-            head.Text = L10n.T("🎨 إعدادات الشكل — v8.1", "🎨 Appearance Settings — v8.1");
+            head.Text = L10n.T("🎨 إعدادات الشكل — v8.2", "🎨 Appearance Settings — v8.2");
             head.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
@@ -16703,7 +16886,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v8.1", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v8.2", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
