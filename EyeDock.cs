@@ -1177,17 +1177,23 @@ namespace EyeDock
         {
             if (shape == "cat" || shape == "wolf") return 14f;
             if (shape == "phoenix" || shape == "masonic" || shape == "dragon") return 10f;
-            if (shape == "stoic" || shape == "sunset") return 2f;
+            if (shape == "stoic") return 6f;
+            if (shape == "sunset") return 4f;
             if (shape == "teary" || shape == "lime_leaf") return -6f;
             if (shape == "citrus") return -18f;
             if (shape == "owl" || shape == "honey" || shape == "cute") return -12f;
+            if (shape == "real_human" || shape == "human" || shape == "horror" || shape == "sharingan") return -8f;
             return -10f;
         }
 
         private static bool IsRightOrientedEye(string shape)
         {
-            // honey sweeps its outer curled lashes toward the right side of the canvas
-            return shape == "honey";
+            // These single-eye canvases have their INNER (nose-bridge / tear-duct / inner-brow-frown) side on the LEFT
+            // and their OUTER (temple / winged-lash / elevated-brow) side on the RIGHT, so they belong un-mirrored
+            // in the RIGHT eye slot and mirrored in the LEFT eye slot for true anatomical symmetry!
+            return shape == "stoic" || shape == "sunset" || shape == "honey" ||
+                   shape == "real_human" || shape == "human" || shape == "horror" ||
+                   shape == "cute" || shape == "cat" || shape == "sharingan";
         }
 
         public static void DrawEyeOrPair(
@@ -2181,21 +2187,23 @@ namespace EyeDock
             Graphics g, float cx, float cy, Color irisColor,
             float lookX, float lookY, float openFactor, bool hovered, float phase, float pulse)
         {
-            float cyEye = cy + 2.0f;
-            float eyeW = 62f;
-            float eyeH = 19.5f * openFactor;
+            float cyEye = cy + 3.2f;
+            float eyeW = 60f;
+            float eyeH = 19.0f * openFactor;
             Color ink = Color.FromArgb(250, 20, 22, 26);
 
-            // Signature sharp intense dark eyebrow pressed low right over the upper lid!
+            // Re-sculpted sharp intense shonen eyebrow: inner (LEFT = nose bridge) dips confidently low,
+            // outer (RIGHT = temple) sweeps cleanly upward with smooth anatomical taper & subtle halo underneath!
             float browDrop = lookY * 1.1f;
             using (GraphicsPath brow = new GraphicsPath())
             {
-                brow.AddBezier(cx - 38f, cyEye - 5.2f + browDrop, cx - 22f, cyEye - 13.8f + browDrop, cx + 10f, cyEye - 14.8f + browDrop, cx + 34f, cyEye - 12.8f + browDrop);
-                brow.AddBezier(cx + 34f, cyEye - 12.8f + browDrop, cx + 10f, cyEye - 11.0f + browDrop, cx - 18f, cyEye - 9.8f + browDrop, cx - 32f, cyEye - 2.2f + browDrop);
+                brow.AddBezier(cx - 31f, cyEye - 12.6f + browDrop, cx - 15f, cyEye - 16.4f + browDrop, cx + 8f, cyEye - 18.2f + browDrop, cx + 31f, cyEye - 16.6f + browDrop);
+                brow.AddBezier(cx + 31f, cyEye - 16.6f + browDrop, cx + 10f, cyEye - 15.6f + browDrop, cx - 13f, cyEye - 13.0f + browDrop, cx - 28f, cyEye - 9.2f + browDrop);
                 brow.CloseFigure();
-                using (Pen bHalo = new Pen(Color.FromArgb(110, 240, 246, 255), 2.4f))
+                using (Pen bHalo = new Pen(Color.FromArgb(88, 240, 246, 255), 3.2f))
                 using (SolidBrush br = new SolidBrush(ink))
                 {
+                    bHalo.LineJoin = LineJoin.Round;
                     g.DrawPath(bHalo, brow);
                     g.FillPath(br, brow);
                 }
@@ -2212,9 +2220,9 @@ namespace EyeDock
 
             using (GraphicsPath contour = new GraphicsPath())
             {
-                // Sleek flat-angled cool shonen eye aperture
-                contour.AddBezier(cx - hw, cyEye - 1.5f, cx - hw * 0.35f, cyEye - hh * 1.15f, cx + hw * 0.50f, cyEye - hh * 1.05f, cx + hw, cyEye - 3.8f);
-                contour.AddBezier(cx + hw, cyEye - 3.8f, cx + hw * 0.65f, cyEye + hh * 1.25f, cx - hw * 0.35f, cyEye + hh * 1.22f, cx - hw, cyEye - 1.5f);
+                // Sleek flat-angled cool shonen eye aperture (inner nose corner lower left, outer corner higher right)
+                contour.AddBezier(cx - hw, cyEye - 0.8f, cx - hw * 0.35f, cyEye - hh * 1.14f, cx + hw * 0.50f, cyEye - hh * 1.06f, cx + hw, cyEye - 3.6f);
+                contour.AddBezier(cx + hw, cyEye - 3.6f, cx + hw * 0.65f, cyEye + hh * 1.24f, cx - hw * 0.35f, cyEye + hh * 1.20f, cx - hw, cyEye - 0.8f);
                 contour.CloseFigure();
 
                 using (SolidBrush sclera = new SolidBrush(Color.FromArgb(248, 250, 254)))
@@ -2288,18 +2296,18 @@ namespace EyeDock
             // Bold tapered heavy shonen upper lid + clean crisp tapered lower lid!
             using (GraphicsPath upper = new GraphicsPath())
             {
-                upper.AddBezier(cx - hw - 2f, cyEye - 0.5f, cx - hw * 0.35f, cyEye - hh * 1.25f - 2.2f, cx + hw * 0.52f, cyEye - hh * 1.15f - 1.8f, cx + hw + 2.5f, cyEye - 4.5f);
-                upper.AddBezier(cx + hw + 2.5f, cyEye - 4.5f, cx + hw * 0.52f, cyEye - hh * 0.90f + 1.0f, cx - hw * 0.32f, cyEye - hh * 0.92f + 1.2f, cx - hw + 1.5f, cyEye + 0.5f);
+                upper.AddBezier(cx - hw - 1.5f, cyEye + 0.0f, cx - hw * 0.35f, cyEye - hh * 1.25f - 2.0f, cx + hw * 0.52f, cyEye - hh * 1.16f - 1.8f, cx + hw + 2.8f, cyEye - 4.4f);
+                upper.AddBezier(cx + hw + 2.8f, cyEye - 4.4f, cx + hw * 0.52f, cyEye - hh * 0.90f + 1.0f, cx - hw * 0.32f, cyEye - hh * 0.92f + 1.2f, cx - hw + 1.5f, cyEye + 0.8f);
                 upper.CloseFigure();
                 using (SolidBrush ub = new SolidBrush(ink))
                 {
                     g.FillPath(ub, upper);
                 }
             }
-            using (Pen lower = new Pen(ink, 2.0f))
+            using (Pen lower = new Pen(Color.FromArgb(228, 22, 24, 28), 1.85f))
             {
                 lower.StartCap = LineCap.Round; lower.EndCap = LineCap.Round;
-                g.DrawBezier(lower, cx - hw * 0.52f, cyEye + hh * 0.92f, cx + hw * 0.25f, cyEye + hh * 1.15f, cx + hw * 0.72f, cyEye + hh * 0.75f, cx + hw, cyEye - 3.8f);
+                g.DrawBezier(lower, cx - hw * 0.62f, cyEye + hh * 0.86f, cx + hw * 0.16f, cyEye + hh * 1.12f, cx + hw * 0.68f, cyEye + hh * 0.72f, cx + hw, cyEye - 3.6f);
             }
         }
 
@@ -2313,19 +2321,19 @@ namespace EyeDock
             float eyeH = 16.5f * openFactor;
             Color ink = Color.FromArgb(248, 28, 24, 24);
 
-            // Signature minimal double parallel thin crease + crisp sharp brow line!
+            // Signature minimal double parallel thin crease + crisp sharp brow line (inner left slightly lower, outer right lifted!)
             float browLift = -lookY * 1.1f;
-            using (Pen browHalo = new Pen(Color.FromArgb(110, 255, 248, 238), 3.4f))
-            using (Pen brow = new Pen(Color.FromArgb(240, 30, 26, 24), 1.95f))
-            using (Pen crease = new Pen(Color.FromArgb(175, 58, 52, 48), 1.05f))
+            using (Pen browHalo = new Pen(Color.FromArgb(84, 255, 248, 238), 3.4f))
+            using (Pen brow = new Pen(Color.FromArgb(242, 28, 24, 22), 2.05f))
+            using (Pen crease = new Pen(Color.FromArgb(165, 58, 52, 48), 1.05f))
             {
                 browHalo.StartCap = LineCap.Round; browHalo.EndCap = LineCap.Round;
                 brow.StartCap = LineCap.Round; brow.EndCap = LineCap.Round;
                 crease.StartCap = LineCap.Round; crease.EndCap = LineCap.Round;
-                g.DrawLine(browHalo, cx - 36f, cyEye - 13.5f + browLift, cx + 28f, cyEye - 16.5f + browLift);
-                g.DrawLine(brow, cx - 36f, cyEye - 13.5f + browLift, cx + 28f, cyEye - 16.5f + browLift);
-                g.DrawBezier(crease, cx - 33f, cyEye - 9.0f + browLift, cx - 10f, cyEye - 11.2f + browLift, cx + 10f, cyEye - 11.2f + browLift, cx + 31f, cyEye - 8.2f + browLift);
-                g.DrawLine(crease, cx - 22f, cyEye - 6.0f + browLift, cx - 11f, cyEye - 6.5f + browLift);
+                g.DrawBezier(browHalo, cx - 30f, cyEye - 13.8f + browLift, cx - 8f, cyEye - 16.0f + browLift, cx + 12f, cyEye - 17.6f + browLift, cx + 29f, cyEye - 17.4f + browLift);
+                g.DrawBezier(brow, cx - 30f, cyEye - 13.8f + browLift, cx - 8f, cyEye - 16.0f + browLift, cx + 12f, cyEye - 17.6f + browLift, cx + 29f, cyEye - 17.4f + browLift);
+                g.DrawBezier(crease, cx - 30f, cyEye - 9.2f + browLift, cx - 10f, cyEye - 11.4f + browLift, cx + 10f, cyEye - 11.4f + browLift, cx + 29f, cyEye - 8.6f + browLift);
+                g.DrawLine(crease, cx - 21f, cyEye - 6.2f + browLift, cx - 10f, cyEye - 6.7f + browLift);
             }
 
             if (eyeH < 2.8f)
