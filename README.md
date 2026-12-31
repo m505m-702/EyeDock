@@ -1,12 +1,12 @@
 <div align="center">
 
-# 👁️ EyeDock v7.2 — 22 Living Eyes + 34 Calibrated Heads + Custom Human Faces
+# 👁️ EyeDock v7.3 — 22 Living Eyes + 34 Calibrated Heads + Custom Faces + 2x Hide / 3x+ Laugh
 
 **قائمتان مستقلتان: 22 عيناً حية (مفردة أو زوج متناسق) + 34 رأساً ثلاثي الأبعاد بعيون معايرة بدقة + إمكانية إضافة وجهك الشخصي (صورة مقصوصة جاهزة أو بقص تلقائي/بيضاوي)، مع تحكم كامل بالعيون والنوم وهز الرأس والضحك عند النقر مرتين+!**  
 *32-Bit Per-Pixel Alpha Floating Living Eyes (22), Calibrated Interactive 3D Heads (34), and Custom Human Face Studio with live eyes, skin-tone eyelids, head shake, double-click laugh, configurable sleep mode, Bilingual AR/EN UI & Quick Notes — Single-file Native Windows `.exe`, Zero Dependencies.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0A84FF?style=for-the-badge&logo=windows)
-![Version](https://img.shields.io/badge/Release-v7.2%20Custom%20Faces-30D158?style=for-the-badge)
+![Version](https://img.shields.io/badge/Release-v7.3%20Custom%20Faces-30D158?style=for-the-badge)
 ![Living Eyes](https://img.shields.io/badge/Eyes%20%2B%20Heads-22%20%2B%2034-BF5AF2?style=for-the-badge)
 ![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.0%25-FF9F0A?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-F43F5E?style=for-the-badge)
@@ -35,6 +35,15 @@
 
 ---
 
+## 🌟 ما الجديد في تحديث `v7.3`؟ | What's New in v7.3?
+
+- **🙈 ضغطتين على الشكل = إخفاء مؤقت لمدة تحددها بالثواني (`1ث – 300ث`):**
+  - تحكم مباشر من داخل **إعدادات الشكل** (صف `🙈 ضغطتين = إخفاء` مع اختيارات `3ث / 5ث / 10ث / 30ث / 60ث` وأزرار **`−` / `+`** بالثانية الواحدة وزر **`🙈 إخفاء الآن`**) ومن القائمة اليمنى، ويعود الشكل تلقائياً بعد انتهاء المدة (أو فوراً بالضغط على أيقونة شريط المهام أو `Alt+Space`).
+- **😂 ثلاث ضغطات أو أكثر (`3+`) = الضحك:**
+  - تم فصل الضغطتين عن الضحك بمهلة ذكية (`400ms`) بحيث **3 ضغطات أو أكثر** تلغي الإخفاء فوراً وتُدخل الشكل في نوبة ضحك مرحة!
+
+---
+
 ## 🌟 ما الجديد في تحديث `v7.2`؟ | What's New in v7.2?
 
 - **🎯 إعادة معايرة شاملة ودقيقة لعيون جميع الـ 34 حيواناً (100% دقة في الرمش والنوم والتتبّع):**
@@ -48,7 +57,7 @@
   - **`👁 حركة العيون` (`Eyes`):** تشغيل/إيقاف حركة البؤبؤ والرمش الحي.
   - **`💤 النوم` (`Sleep`):** تشغيل/إيقاف النوم التلقائي + ضبط المدة (`15ث / 30ث / 60ث`) + زر **`😴 نوم الآن`**.
   - **`↔ هز الرأس` (`Shake`):** تشغيل/إيقاف حركة الرأس والتفاعل بهزّ الرأس عند تحريك الماوس بسرعة يميناً ويساراً أو عبر زر **`↔ هزّ`**.
-  - **`😂 الضحك` (`Laugh`):** انقر على الرأس أو وجهك **مرتين أو أكثر** ليدخل في نوبة ضحك مرحة (عيون ضاحكة `^ ^` + احمرار خدود لطيف + فم ضاحك متحرك + فقاعات **`ههه / هاها`** تتصاعد مع القفز!).
+  - **`😂 الضحك` (`Laugh`):** انقر على الرأس أو وجهك **3 ضغطات أو أكثر** ليدخل في نوبة ضحك مرحة (عيون ضاحكة `^ ^` + احمرار خدود لطيف + فم ضاحك متحرك + فقاعات **`ههه / هاها`** تتصاعد مع القفز!).
 
 ---
 

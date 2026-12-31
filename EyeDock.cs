@@ -1,4 +1,4 @@
-﻿// EyeDock v7.2 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
+﻿// EyeDock v7.3 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -371,6 +371,15 @@ namespace EyeDock
         [DataMember]
         public bool InitializedHeadControlsV72;
 
+        [DataMember]
+        public bool DoubleClickHideEnabled;
+
+        [DataMember]
+        public int DoubleClickHideSeconds;
+
+        [DataMember]
+        public bool InitializedHideV73;
+
         public EyeSettings()
         {
             Shape = "real_human";
@@ -400,6 +409,9 @@ namespace EyeDock
             HeadMotionEnabled = true;
             HeadLaughEnabled = true;
             InitializedHeadControlsV72 = true;
+            DoubleClickHideEnabled = true;
+            DoubleClickHideSeconds = 5;
+            InitializedHideV73 = true;
         }
 
         public void Normalize()
@@ -446,6 +458,13 @@ namespace EyeDock
                 HeadLaughEnabled = true;
                 InitializedHeadControlsV72 = true;
             }
+            if (!InitializedHideV73)
+            {
+                DoubleClickHideEnabled = true;
+                DoubleClickHideSeconds = 5;
+                InitializedHideV73 = true;
+            }
+            if (DoubleClickHideSeconds < 1 || DoubleClickHideSeconds > 300) DoubleClickHideSeconds = 5;
             if (HeadSleepSeconds < 5 || HeadSleepSeconds > 300) HeadSleepSeconds = 15;
             if (string.Equals(AvatarMode, "heads", StringComparison.OrdinalIgnoreCase)) AvatarMode = "heads";
             else if (string.Equals(AvatarMode, "faces", StringComparison.OrdinalIgnoreCase)) AvatarMode = "faces";
@@ -9276,7 +9295,7 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v7.2 Bilingual Eyes, 34 Heads & Custom Human Faces Form
+    // Main Living EyeDock v7.3 Bilingual Eyes, 34 Heads & Custom Human Faces Form
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
@@ -9288,7 +9307,7 @@ namespace EyeDock
         private const int DockW = 684;
         private const int BarH = 94;
         private const int PanelH = 454;
-        private const int CustomizeH = 368;
+        private const int CustomizeH = 404;
         private const int EyeCareBannerW = 420;
         private const int EyeCareBannerH = 34;
         private const int HotkeyIdPrimary = 0x5151;
@@ -9353,6 +9372,7 @@ namespace EyeDock
         private readonly System.Windows.Forms.Timer _tickTimer;
         private readonly System.Windows.Forms.Timer _clipDebounceTimer;
         private readonly System.Windows.Forms.Timer _eyeCareTimer;
+        private readonly System.Windows.Forms.Timer _multiClickResolveTimer;
 
         private EyeOverlayForm _eyeOverlay;
         private SmoothPanel _studioMacroPreview;
@@ -9360,7 +9380,10 @@ namespace EyeDock
         private readonly List<PillButton> _studioPairBtns = new List<PillButton>();
         private readonly List<PillButton> _studioSizeBtns = new List<PillButton>();
         private readonly List<PillButton> _studioCpuBtns = new List<PillButton>();
+        private readonly List<PillButton> _studioHideSecBtns = new List<PillButton>();
         private readonly List<PillButton> _studioHeadBtns = new List<PillButton>();
+        private PillButton _studioHideToggleBtn;
+        private Label _studioHideSecBadge;
         private FlowLayoutPanel _studioShapesRow;
         private FlowLayoutPanel _studioColorsRow;
         private FlowLayoutPanel _studioHeadsGrid;
@@ -9481,6 +9504,9 @@ namespace EyeDock
         private int _wiggleLastDir;
         private int _wiggleFlips;
         private long _wiggleStartTicks;
+        private bool _tempHidden;
+        private long _tempHideUntilTicks;
+        private bool _pendingHideAllowTemp;
 
         private bool IsFacesTab
         {
@@ -9530,6 +9556,7 @@ namespace EyeDock
 
         private void TriggerHeadClickReaction()
         {
+            if (_tempHidden) return;
             _forceSleepTest = false;
             ResetIdleActivity();
             if (_headLaughTicks == 0) _headClickBounce = 1.0f;
@@ -9541,17 +9568,96 @@ namespace EyeDock
 
         private void TriggerHeadLaugh(int clickStreak)
         {
+            if (_tempHidden) return;
             _forceSleepTest = false;
             ResetIdleActivity();
             _headLaughTicks = DateTime.UtcNow.Ticks;
-            _headLaughDuration = clickStreak >= 3 ? 2.35 : 1.75;
-            _headLaughIntensity = clickStreak >= 3 ? 1.35f : 1.0f;
+            _headLaughDuration = clickStreak >= 4 ? 2.45 : 1.90;
+            _headLaughIntensity = clickStreak >= 4 ? 1.40f : 1.12f;
             if (_tickTimer != null && _tickTimer.Interval != 16) _tickTimer.Interval = 16;
             RefreshEyeOverlay();
         }
 
+        private void TriggerTemporaryHide(int seconds)
+        {
+            int sec = Math.Max(1, Math.Min(300, seconds));
+            _tempHidden = true;
+            _tempHideUntilTicks = DateTime.UtcNow.Ticks + TimeSpan.FromSeconds(sec).Ticks;
+            _headLaughTicks = 0;
+            _headLaughBlend = 0f;
+            _headShakeTicks = 0;
+            _headShakeBlend = 0f;
+            _forceSleepTest = false;
+            _eyeMouseDown = false;
+            _isDraggingEye = false;
+            _eyeHoldProgress = 0f;
+            Collapse();
+            if (_eyeOverlay != null && !_eyeOverlay.IsDisposed) _eyeOverlay.Hide();
+            Hide();
+            if (_tickTimer != null) _tickTimer.Interval = 200;
+            SetTrayText(string.Format(L10n.T("EyeDock (مخفي لـ {0} ثانية)", "EyeDock (Hidden for {0}s)"), sec));
+        }
+
+        private void RestoreFromTemporaryHide()
+        {
+            if (!_tempHidden) return;
+            _tempHidden = false;
+            _tempHideUntilTicks = 0;
+            if (_tickTimer != null) _tickTimer.Interval = 16;
+            _eyeMasterAlpha = 1.0;
+            ResetIdleActivity();
+            if (!_autoPaused)
+            {
+                Show();
+                if (_eyeOverlay != null && !_eyeOverlay.IsDisposed)
+                {
+                    _eyeOverlay.Show();
+                    _eyeOverlay.TopMost = true;
+                }
+                TopMost = true;
+                UpdateLayoutBounds();
+                TriggerBlink();
+                RefreshEyeOverlay();
+            }
+            UpdateStatusAndTrayText((int)Math.Round(_monitor.LastCpuPercent), _monitor.LastRamPercent);
+        }
+
+        private void ApplyDoubleClickHideSeconds(int seconds)
+        {
+            _eyeSettings.DoubleClickHideSeconds = Math.Max(1, Math.Min(300, seconds));
+            _eyeSettings.DoubleClickHideEnabled = true;
+            _eyeSettings.InitializedHideV73 = true;
+            _store.SaveSettings(_eyeSettings);
+            RefreshStudioHideControls();
+            RefreshStudioTipLabel();
+        }
+
+        private void RefreshStudioHideControls()
+        {
+            if (_studioHideToggleBtn != null)
+            {
+                StyleTogglePill(_studioHideToggleBtn, _eyeSettings.DoubleClickHideEnabled, Color.FromArgb(168, 85, 247));
+            }
+            for (int i = 0; i < _studioHideSecBtns.Count; i++)
+            {
+                PillButton b = _studioHideSecBtns[i];
+                int sv = (int)b.Tag;
+                bool act = _eyeSettings.DoubleClickHideEnabled && _eyeSettings.DoubleClickHideSeconds == sv;
+                b.FillColor = act ? Color.FromArgb(46, 28, 72) : ColPill;
+                b.BorderColor = act ? Color.FromArgb(168, 85, 247) : ColBorder;
+                b.TextColor = act ? Color.White : ColMuted;
+                b.Invalidate();
+            }
+            if (_studioHideSecBadge != null)
+            {
+                _studioHideSecBadge.Text = string.Format(L10n.T("{0}ث", "{0}s"), _eyeSettings.DoubleClickHideSeconds);
+                _studioHideSecBadge.ForeColor = _eyeSettings.DoubleClickHideEnabled ? Color.FromArgb(216, 180, 254) : ColMuted;
+            }
+        }
+
         private void TriggerHeadShake()
         {
+            if (_tempHidden) return;
             _forceSleepTest = false;
             ResetIdleActivity();
             _headShakeTicks = DateTime.UtcNow.Ticks;
@@ -9561,6 +9667,7 @@ namespace EyeDock
 
         private void TriggerSleepNow()
         {
+            if (_tempHidden) return;
             _forceSleepTest = true;
             _forceSleepStartTicks = DateTime.UtcNow.Ticks;
             _headLaughTicks = 0;
@@ -9571,21 +9678,63 @@ namespace EyeDock
             RefreshEyeOverlay();
         }
 
-        private void HandleDirectHeadSurfaceClick()
+        private void HandleDirectHeadSurfaceClick(bool allowTempHide)
         {
+            if (_tempHidden) return;
             long now = DateTime.UtcNow.Ticks;
             double sinceLastMs = (now - _lastHeadClickTicks) / 10000.0;
-            if (sinceLastMs <= 520.0) _headClickStreak++;
+            if (sinceLastMs <= 500.0) _headClickStreak++;
             else _headClickStreak = 1;
             _lastHeadClickTicks = now;
 
-            if (IsHeadMode && _eyeSettings.HeadLaughEnabled && _headClickStreak >= 2)
+            if (_headClickStreak == 1)
             {
-                TriggerHeadLaugh(_headClickStreak);
+                if (_multiClickResolveTimer != null) _multiClickResolveTimer.Stop();
+                TriggerHeadClickReaction();
+            }
+            else if (_headClickStreak == 2)
+            {
+                if (allowTempHide && _eyeSettings.DoubleClickHideEnabled && _multiClickResolveTimer != null)
+                {
+                    // Wait briefly so a 3rd click cleanly triggers Laugh instead of hiding!
+                    _pendingHideAllowTemp = true;
+                    _multiClickResolveTimer.Stop();
+                    _multiClickResolveTimer.Start();
+                }
+                else
+                {
+                    TriggerHeadClickReaction();
+                }
             }
             else
             {
-                TriggerHeadClickReaction();
+                // 3+ clicks -> cancel any pending hide and trigger joyful Laugh!
+                _pendingHideAllowTemp = false;
+                if (_multiClickResolveTimer != null) _multiClickResolveTimer.Stop();
+                if (IsHeadMode && _eyeSettings.HeadLaughEnabled)
+                {
+                    TriggerHeadLaugh(_headClickStreak);
+                }
+                else
+                {
+                    TriggerBlink();
+                    TriggerHeadClickReaction();
+                }
+            }
+        }
+
+        private void OnMultiClickResolveTick(object sender, EventArgs e)
+        {
+            if (_multiClickResolveTimer != null) _multiClickResolveTimer.Stop();
+            if (_pendingHideAllowTemp && _headClickStreak == 2 && !_isDraggingEye && !_eyeMouseDown && _eyeSettings.DoubleClickHideEnabled && !_autoPaused)
+            {
+                _pendingHideAllowTemp = false;
+                _headClickStreak = 0;
+                TriggerTemporaryHide(_eyeSettings.DoubleClickHideSeconds);
+            }
+            else
+            {
+                _pendingHideAllowTemp = false;
             }
         }
 
@@ -9793,10 +9942,13 @@ namespace EyeDock
                 string sleepTxt = _eyeSettings.HeadSleepEnabled
                     ? string.Format(L10n.T("ينام بعد {0}ث", "Sleeps {0}s"), _eyeSettings.HeadSleepSeconds)
                     : L10n.T("النوم متوقف", "Sleep Off");
+                string hideTxt = _eyeSettings.DoubleClickHideEnabled
+                    ? string.Format(L10n.T("ضغطتين: إخفاء {0}ث", "2x: hide {0}s"), _eyeSettings.DoubleClickHideSeconds)
+                    : L10n.T("الإخفاء متوقف", "2x hide off");
                 _studioTipLabel.Text = string.Format(
-                    L10n.T("👤 أضف صورة وجهك ثم اخترها للتعديل أو الحذف  •  نقرتين على الوجه للضحك 😂  •  {0}",
-                           "👤 Add your photo, select to Edit or Delete  •  2+ clicks to laugh 😂  •  {0}"),
-                    sleepTxt);
+                    L10n.T("👤 {0}  •  3+ ضغطات للضحك 😂  •  {1}",
+                           "👤 {0}  •  3+ clicks to laugh 😂  •  {1}"),
+                    hideTxt, sleepTxt);
                 _studioTipLabel.ForeColor = ColCyan;
             }
             else if (IsHeadsTab)
@@ -9805,16 +9957,23 @@ namespace EyeDock
                 string sleepTxt = _eyeSettings.HeadSleepEnabled
                     ? string.Format(L10n.T("ينام بعد {0}ث", "Sleeps {0}s"), _eyeSettings.HeadSleepSeconds)
                     : L10n.T("النوم متوقف", "Sleep Off");
+                string hideTxt = _eyeSettings.DoubleClickHideEnabled
+                    ? string.Format(L10n.T("ضغطتين: إخفاء {0}ث", "2x: hide {0}s"), _eyeSettings.DoubleClickHideSeconds)
+                    : L10n.T("الإخفاء متوقف", "2x hide off");
                 _studioTipLabel.Text = string.Format(
-                    L10n.T("✨ {0}: {1}  •  نقرتين للضحك 😂  •  {2}", "✨ {0}: {1}  •  2+ clicks to laugh 😂  •  {2}"),
-                    hm.DisplayLabel, hm.DisplayPattern, sleepTxt);
+                    L10n.T("✨ {0}: {1}  •  {2}  •  3+ للضحك 😂  •  {3}", "✨ {0}: {1}  •  {2}  •  3+ laugh 😂  •  {3}"),
+                    hm.DisplayLabel, hm.DisplayPattern, hideTxt, sleepTxt);
                 _studioTipLabel.ForeColor = Color.FromArgb(250, 204, 21);
             }
             else
             {
-                _studioTipLabel.Text = L10n.T(
-                    "اختر عيناً أو عينين متناسقتين بالأعلى  •  بدّل اللغة AR/EN فوراً  •  حد CPU (10%–95% أو معطّل)  •  Ctrl + العجلة لحجم الشكل",
-                    "Pick Single or Paired eyes above  •  Switch AR/EN instantly  •  CPU limit (10%–95% or Off)  •  Ctrl+Wheel to resize");
+                string hideTxt = _eyeSettings.DoubleClickHideEnabled
+                    ? string.Format(L10n.T("ضغطتين: إخفاء {0}ث", "2x click: hide {0}s"), _eyeSettings.DoubleClickHideSeconds)
+                    : L10n.T("الإخفاء متوقف", "2x hide off");
+                _studioTipLabel.Text = string.Format(
+                    L10n.T("اختر عيناً أو عينين  •  {0}  •  حد CPU (10%–95%)  •  Ctrl + العجلة لحجم الشكل",
+                           "Single or Paired eyes  •  {0}  •  CPU limit (10%–95%)  •  Ctrl+Wheel to resize"),
+                    hideTxt);
                 _studioTipLabel.ForeColor = ColMuted;
             }
         }
@@ -10090,20 +10249,20 @@ namespace EyeDock
             {
                 if (_monitor.LastPauseWasGame)
                 {
-                    SetTrayText(L10n.T("EyeDock v7.2 (متوقف: وضع اللعب)", "EyeDock v7.2 (Paused: Game Mode)"));
+                    SetTrayText(L10n.T("EyeDock v7.3 (متوقف: وضع اللعب)", "EyeDock v7.3 (Paused: Game Mode)"));
                 }
                 else if (_monitor.LastPauseWasCpu)
                 {
-                    SetTrayText(string.Format(L10n.T("EyeDock v7.2 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v7.2 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
+                    SetTrayText(string.Format(L10n.T("EyeDock v7.3 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v7.3 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
                 }
                 else
                 {
-                    SetTrayText(L10n.T("EyeDock v7.2 (متوقف مؤقتاً)", "EyeDock v7.2 (Paused)"));
+                    SetTrayText(L10n.T("EyeDock v7.3 (متوقف مؤقتاً)", "EyeDock v7.3 (Paused)"));
                 }
             }
             else
             {
-                SetTrayText(string.Format("EyeDock v7.2 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                SetTrayText(string.Format("EyeDock v7.3 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
                 if (!_store.IsScanning && _statusLabel != null)
                 {
                     if (_eyeSettings.CpuGuardEnabled)
@@ -10167,7 +10326,7 @@ namespace EyeDock
             L10n.SetLanguage(_eyeSettings.Language);
             SyncMonitorSettings();
 
-            Text = "EyeDock v7.2";
+            Text = "EyeDock v7.3";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -10206,6 +10365,10 @@ namespace EyeDock
             _eyeCareTimer.Interval = 1000;
             _eyeCareTimer.Tick += OnEyeCareSecondTick;
             _eyeCareTimer.Start();
+
+            _multiClickResolveTimer = new System.Windows.Forms.Timer();
+            _multiClickResolveTimer.Interval = 400;
+            _multiClickResolveTimer.Tick += OnMultiClickResolveTick;
 
             UpdateLayoutBounds();
 
@@ -10261,7 +10424,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            SetTrayText(string.Format(L10n.T("EyeDock v7.2 ({0} للبحث السريع)", "EyeDock v7.2 ({0} quick search)"), _activeHotkeyLabel));
+            SetTrayText(string.Format(L10n.T("EyeDock v7.3 ({0} للبحث السريع)", "EyeDock v7.3 ({0} quick search)"), _activeHotkeyLabel));
 
             // Safely reopen Studio or active category AFTER window handle exists (fixes BeginInvoke crash on language switch!)
             if (!_didReopenOnStart && (_reopenStudioOnStart || !string.IsNullOrEmpty(_reopenCategoryOnStart)))
@@ -10291,6 +10454,7 @@ namespace EyeDock
                 {
                 if (!_autoPaused)
                 {
+                    if (_tempHidden) RestoreFromTemporaryHide();
                     _eyeMasterAlpha = 1.0;
                     Opacity = 1.0;
                     Show();
@@ -10564,6 +10728,14 @@ namespace EyeDock
                 return;
             }
 
+            if (_tempHidden)
+            {
+                int remSec = Math.Max(0, (int)Math.Ceiling((_tempHideUntilTicks - DateTime.UtcNow.Ticks) / 10000000.0));
+                if (remSec <= 0) RestoreFromTemporaryHide();
+                else SetTrayText(string.Format(L10n.T("EyeDock (مخفي لـ {0}ث • انقر للإظهار)", "EyeDock (Hidden {0}s • Click to show)"), remSec));
+                return;
+            }
+
             if (_eyeCareBreakActive)
             {
                 _eyeCareBreakRemaining--;
@@ -10688,13 +10860,32 @@ namespace EyeDock
                 RefreshStudioHeadControls();
                 RefreshEyeOverlay();
             };
-            ToolStripMenuItem hcLaughItem = new ToolStripMenuItem(L10n.T("😂 الضحك عند النقر مرتين+", "😂 Laugh on 2+ Clicks"));
+            ToolStripMenuItem hcLaughItem = new ToolStripMenuItem(L10n.T("😂 الضحك عند 3 ضغطات أو أكثر", "😂 Laugh on 3+ Clicks"));
             hcLaughItem.Click += delegate
             {
                 _eyeSettings.HeadLaughEnabled = !_eyeSettings.HeadLaughEnabled;
                 _store.SaveSettings(_eyeSettings);
                 RefreshStudioHeadControls();
             };
+            ToolStripMenuItem hcHideToggle = new ToolStripMenuItem(L10n.T("🙈 إخفاء الشكل عند ضغطتين", "🙈 Hide on Double-Click"));
+            hcHideToggle.Click += delegate
+            {
+                _eyeSettings.DoubleClickHideEnabled = !_eyeSettings.DoubleClickHideEnabled;
+                _eyeSettings.InitializedHideV73 = true;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHideControls();
+                RefreshStudioTipLabel();
+            };
+            ToolStripMenuItem hcHide3 = new ToolStripMenuItem(L10n.T("⏱ مدة الإخفاء: 3 ثوانٍ", "⏱ Hide Duration: 3s"));
+            hcHide3.Click += delegate { ApplyDoubleClickHideSeconds(3); };
+            ToolStripMenuItem hcHide5 = new ToolStripMenuItem(L10n.T("⏱ مدة الإخفاء: 5 ثوانٍ", "⏱ Hide Duration: 5s"));
+            hcHide5.Click += delegate { ApplyDoubleClickHideSeconds(5); };
+            ToolStripMenuItem hcHide10 = new ToolStripMenuItem(L10n.T("⏱ مدة الإخفاء: 10 ثوانٍ", "⏱ Hide Duration: 10s"));
+            hcHide10.Click += delegate { ApplyDoubleClickHideSeconds(10); };
+            ToolStripMenuItem hcHide30 = new ToolStripMenuItem(L10n.T("⏱ مدة الإخفاء: 30 ثانية", "⏱ Hide Duration: 30s"));
+            hcHide30.Click += delegate { ApplyDoubleClickHideSeconds(30); };
+            ToolStripMenuItem hcHide60 = new ToolStripMenuItem(L10n.T("⏱ مدة الإخفاء: 60 ثانية", "⏱ Hide Duration: 60s"));
+            hcHide60.Click += delegate { ApplyDoubleClickHideSeconds(60); };
             headCtrlMenu.DropDownItems.Add(hcEyesItem);
             headCtrlMenu.DropDownItems.Add(hcSleepItem);
             headCtrlMenu.DropDownItems.Add(hcSleep15);
@@ -10702,6 +10893,14 @@ namespace EyeDock
             headCtrlMenu.DropDownItems.Add(hcSleep60);
             headCtrlMenu.DropDownItems.Add(hcMotionItem);
             headCtrlMenu.DropDownItems.Add(hcLaughItem);
+            headCtrlMenu.DropDownItems.Add(new ToolStripSeparator());
+            headCtrlMenu.DropDownItems.Add(hcHideToggle);
+            headCtrlMenu.DropDownItems.Add(hcHide3);
+            headCtrlMenu.DropDownItems.Add(hcHide5);
+            headCtrlMenu.DropDownItems.Add(hcHide10);
+            headCtrlMenu.DropDownItems.Add(hcHide30);
+            headCtrlMenu.DropDownItems.Add(hcHide60);
+            headCtrlMenu.DropDownItems.Add(L10n.T("🙈 إخفاء الشكل الآن", "🙈 Hide Now"), null, delegate { TriggerTemporaryHide(_eyeSettings.DoubleClickHideSeconds); });
             headCtrlMenu.DropDownItems.Add(new ToolStripSeparator());
             headCtrlMenu.DropDownItems.Add(L10n.T("😂 إضحاك الآن!", "😂 Laugh Now!"), null, delegate { if (!IsHeadMode) ApplyAvatarMode("heads"); TriggerHeadLaugh(3); });
             headCtrlMenu.DropDownItems.Add(L10n.T("↔ هز الرأس الآن!", "↔ Shake Head Now!"), null, delegate { if (!IsHeadMode) ApplyAvatarMode("heads"); TriggerHeadShake(); });
@@ -10759,6 +10958,12 @@ namespace EyeDock
                 hcSleep60.Checked = _eyeSettings.HeadSleepEnabled && _eyeSettings.HeadSleepSeconds == 60;
                 hcMotionItem.Checked = _eyeSettings.HeadMotionEnabled;
                 hcLaughItem.Checked = _eyeSettings.HeadLaughEnabled;
+                hcHideToggle.Checked = _eyeSettings.DoubleClickHideEnabled;
+                hcHide3.Checked = _eyeSettings.DoubleClickHideEnabled && _eyeSettings.DoubleClickHideSeconds == 3;
+                hcHide5.Checked = _eyeSettings.DoubleClickHideEnabled && _eyeSettings.DoubleClickHideSeconds == 5;
+                hcHide10.Checked = _eyeSettings.DoubleClickHideEnabled && _eyeSettings.DoubleClickHideSeconds == 10;
+                hcHide30.Checked = _eyeSettings.DoubleClickHideEnabled && _eyeSettings.DoubleClickHideSeconds == 30;
+                hcHide60.Checked = _eyeSettings.DoubleClickHideEnabled && _eyeSettings.DoubleClickHideSeconds == 60;
 
                 // Refresh dynamically inserted custom faces inside modeSubMenu
                 for (int ri = modeSubMenu.DropDownItems.Count - 1; ri >= 0; ri--)
@@ -10944,7 +11149,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            SetTrayText(L10n.T("EyeDock v7.2 (Alt+Space للبحث السريع)", "EyeDock v7.2 (Alt+Space quick search)"));
+            SetTrayText(L10n.T("EyeDock v7.3 (Alt+Space للبحث السريع)", "EyeDock v7.3 (Alt+Space quick search)"));
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -10953,6 +11158,7 @@ namespace EyeDock
             {
                 if (e.Button == MouseButtons.Left && !_autoPaused)
                 {
+                    if (_tempHidden) RestoreFromTemporaryHide();
                     Opacity = 1.0;
                     Show();
                     ExpandBar();
@@ -11080,7 +11286,7 @@ namespace EyeDock
                 Point cur = Cursor.Position;
                 Rectangle er = GetEyeScreenRect();
                 _dragGrabOffset = new Point(cur.X - er.X, cur.Y - er.Y);
-                HandleDirectHeadSurfaceClick();
+                HandleDirectHeadSurfaceClick(true);
                 RefreshEyeOverlay();
             };
             _eyeOverlay.MouseWheel += delegate(object s, MouseEventArgs me)
@@ -11188,7 +11394,7 @@ namespace EyeDock
             _barPanel.Controls.Add(langLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = L10n.T("جاهز • EyeDock v7.2 HD", "Ready • EyeDock v7.2 HD");
+            _statusLabel.Text = L10n.T("جاهز • EyeDock v7.3 HD", "Ready • EyeDock v7.3 HD");
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -12017,7 +12223,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(eyesTabBtn);
 
             Label head = new Label();
-            head.Text = L10n.T("🎨 إعدادات الشكل — v7.2", "🎨 Appearance Settings — v7.2");
+            head.Text = L10n.T("🎨 إعدادات الشكل — v7.3", "🎨 Appearance Settings — v7.3");
             head.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
@@ -12035,7 +12241,7 @@ namespace EyeDock
             _studioMacroPreview.Cursor = Cursors.Hand;
             _studioMacroPreview.MouseDown += delegate(object s, MouseEventArgs me)
             {
-                if (me.Button == MouseButtons.Left) HandleDirectHeadSurfaceClick();
+                if (me.Button == MouseButtons.Left) HandleDirectHeadSurfaceClick(false);
             };
             _studioMacroPreview.Paint += delegate(object s, PaintEventArgs e)
             {
@@ -12076,7 +12282,7 @@ namespace EyeDock
                     if (IsHeadMode)
                     {
                         pvText = string.Equals(_eyeSettings.HeadShape, "snake", StringComparison.OrdinalIgnoreCase)
-                            ? L10n.T("انقر للسان / نقرتين 😂", "Click: tongue / 2x 😂")
+                            ? L10n.T("انقر للسان / 3+ للضحك 😂", "Click: tongue / 3+ 😂")
                             : HeadRenderer.GetMeta(_eyeSettings.HeadShape).DisplayLabel;
                     }
                     else
@@ -12633,6 +12839,90 @@ namespace EyeDock
 
             _customizePanel.Controls.Add(togglesRow);
 
+            // Dedicated Row: Double-Click Temporary Hide Duration (in seconds!) + 3+ Click Laugh hint
+            FlowLayoutPanel hideRow = new FlowLayoutPanel();
+            hideRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
+            hideRow.WrapContents = false;
+            hideRow.BackColor = Color.Transparent;
+            hideRow.Size = new Size(DockW - 28, 34);
+            hideRow.Location = new Point(14, 330);
+
+            Color hidePurple = Color.FromArgb(168, 85, 247);
+            _studioHideToggleBtn = CreateCompactHeadToggle(
+                L10n.T("🙈 ضغطتين = إخفاء", "🙈 2x Click Hide"),
+                _eyeSettings.DoubleClickHideEnabled,
+                hidePurple);
+            _studioHideToggleBtn.Click += delegate
+            {
+                _eyeSettings.DoubleClickHideEnabled = !_eyeSettings.DoubleClickHideEnabled;
+                _eyeSettings.InitializedHideV73 = true;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHideControls();
+                RefreshStudioTipLabel();
+            };
+            hideRow.Controls.Add(_studioHideToggleBtn);
+
+            int[] hidePresets = new int[] { 3, 5, 10, 30, 60 };
+            _studioHideSecBtns.Clear();
+            Font hsFont = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            for (int hi = 0; hi < hidePresets.Length; hi++)
+            {
+                int secVal = hidePresets[hi];
+                string hLbl = string.Format(L10n.T("{0}ث", "{0}s"), secVal);
+                PillButton hb = new PillButton();
+                hb.Text = hLbl;
+                hb.Font = hsFont;
+                hb.Size = new Size(Math.Max(40, TextRenderer.MeasureText(hLbl, hsFont).Width + 14), 26);
+                hb.Margin = new Padding(4, 3, 0, 0);
+                hb.CornerRadius = 10;
+                hb.Tag = secVal;
+                hb.Click += delegate { ApplyDoubleClickHideSeconds(secVal); };
+                _studioHideSecBtns.Add(hb);
+                hideRow.Controls.Add(hb);
+            }
+
+            PillButton hideMinusBtn = new PillButton();
+            hideMinusBtn.Text = "−";
+            hideMinusBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            hideMinusBtn.Size = new Size(28, 26);
+            hideMinusBtn.Margin = new Padding(8, 3, 0, 0);
+            hideMinusBtn.CornerRadius = 10;
+            hideMinusBtn.Click += delegate { ApplyDoubleClickHideSeconds(_eyeSettings.DoubleClickHideSeconds - 1); };
+            hideRow.Controls.Add(hideMinusBtn);
+
+            _studioHideSecBadge = new Label();
+            _studioHideSecBadge.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
+            _studioHideSecBadge.ForeColor = Color.FromArgb(216, 180, 254);
+            _studioHideSecBadge.BackColor = Color.Transparent;
+            _studioHideSecBadge.TextAlign = ContentAlignment.MiddleCenter;
+            _studioHideSecBadge.AutoSize = false;
+            _studioHideSecBadge.Size = new Size(46, 26);
+            _studioHideSecBadge.Margin = new Padding(2, 3, 2, 0);
+            hideRow.Controls.Add(_studioHideSecBadge);
+
+            PillButton hidePlusBtn = new PillButton();
+            hidePlusBtn.Text = "+";
+            hidePlusBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            hidePlusBtn.Size = new Size(28, 26);
+            hidePlusBtn.Margin = new Padding(2, 3, 0, 0);
+            hidePlusBtn.CornerRadius = 10;
+            hidePlusBtn.Click += delegate { ApplyDoubleClickHideSeconds(_eyeSettings.DoubleClickHideSeconds + 1); };
+            hideRow.Controls.Add(hidePlusBtn);
+
+            string hideNowLbl = L10n.T("🙈 إخفاء الآن", "🙈 Hide Now");
+            PillButton hideNowBtn = new PillButton();
+            hideNowBtn.Text = hideNowLbl;
+            hideNowBtn.Font = hsFont;
+            hideNowBtn.Size = new Size(TextRenderer.MeasureText(hideNowLbl, hsFont).Width + 14, 26);
+            hideNowBtn.Margin = new Padding(8, 3, 0, 0);
+            hideNowBtn.CornerRadius = 10;
+            hideNowBtn.BorderColor = Color.FromArgb(140, hidePurple.R, hidePurple.G, hidePurple.B);
+            hideNowBtn.Click += delegate { TriggerTemporaryHide(_eyeSettings.DoubleClickHideSeconds); };
+            hideRow.Controls.Add(hideNowBtn);
+
+            RefreshStudioHideControls();
+            _customizePanel.Controls.Add(hideRow);
+
             _studioTipLabel = new Label();
             _studioTipLabel.Font = new Font("Segoe UI", 7.9f, FontStyle.Regular);
             _studioTipLabel.ForeColor = ColMuted;
@@ -12908,6 +13198,15 @@ namespace EyeDock
         private void OnFrameTick(object sender, EventArgs e)
         {
             if (_autoPaused || _eyeOverlay == null || _eyeOverlay.IsDisposed) return;
+
+            if (_tempHidden)
+            {
+                if (DateTime.UtcNow.Ticks >= _tempHideUntilTicks)
+                {
+                    RestoreFromTemporaryHide();
+                }
+                return;
+            }
 
             int ew = CurrentEyeW;
             int eh = CurrentEyeH;
@@ -13749,6 +14048,7 @@ namespace EyeDock
             _collapseTimer.Stop();
             _clipDebounceTimer.Stop();
             _eyeCareTimer.Stop();
+            if (_multiClickResolveTimer != null) _multiClickResolveTimer.Stop();
             _store.StopRealtimeWatchers();
             DisposePreviewBitmap();
             if (_eyeOverlay != null && !_eyeOverlay.IsDisposed)
@@ -13813,7 +14113,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v7.2", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v7.3", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
