@@ -1,4 +1,4 @@
-﻿// EyeDock v7.1 - 22 Living Eyes + 34 Heads w/ Live Moving Pupils, Blinking & Sleep Eyelids (C# 5.0 / .NET 4.x)
+﻿// EyeDock v7.2 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -195,6 +195,99 @@ namespace EyeDock
     }
 
     [DataContract]
+    public class CustomFaceProfile
+    {
+        [DataMember]
+        public string Id;
+
+        [DataMember]
+        public string Name;
+
+        [DataMember]
+        public string FileName;
+
+        [DataMember]
+        public float LX;
+
+        [DataMember]
+        public float LY;
+
+        [DataMember]
+        public float RX;
+
+        [DataMember]
+        public float RY;
+
+        [DataMember]
+        public float ERX;
+
+        [DataMember]
+        public float ERY;
+
+        [DataMember]
+        public float MouthX;
+
+        [DataMember]
+        public float MouthY;
+
+        [DataMember]
+        public float MouthW;
+
+        [DataMember]
+        public int LidR;
+
+        [DataMember]
+        public int LidG;
+
+        [DataMember]
+        public int LidB;
+
+        public CustomFaceProfile()
+        {
+            LX = 56f;
+            LY = 70f;
+            RX = 104f;
+            RY = 70f;
+            ERX = 11.5f;
+            ERY = 7.2f;
+            MouthX = 80f;
+            MouthY = 112f;
+            MouthW = 26f;
+            LidR = 214;
+            LidG = 168;
+            LidB = 138;
+        }
+
+        public CustomFaceProfile Clone()
+        {
+            CustomFaceProfile c = new CustomFaceProfile();
+            c.Id = Id;
+            c.Name = Name;
+            c.FileName = FileName;
+            c.LX = LX;
+            c.LY = LY;
+            c.RX = RX;
+            c.RY = RY;
+            c.ERX = ERX;
+            c.ERY = ERY;
+            c.MouthX = MouthX;
+            c.MouthY = MouthY;
+            c.MouthW = MouthW;
+            c.LidR = LidR;
+            c.LidG = LidG;
+            c.LidB = LidB;
+            return c;
+        }
+    }
+
+    [DataContract]
+    public class CustomFacesPayload
+    {
+        [DataMember]
+        public List<CustomFaceProfile> Faces;
+    }
+
+    [DataContract]
     public class EyeSettings
     {
         [DataMember]
@@ -260,6 +353,24 @@ namespace EyeDock
         [DataMember]
         public bool InitializedHeadsV70;
 
+        [DataMember]
+        public bool HeadEyesEnabled;
+
+        [DataMember]
+        public bool HeadSleepEnabled;
+
+        [DataMember]
+        public int HeadSleepSeconds;
+
+        [DataMember]
+        public bool HeadMotionEnabled;
+
+        [DataMember]
+        public bool HeadLaughEnabled;
+
+        [DataMember]
+        public bool InitializedHeadControlsV72;
+
         public EyeSettings()
         {
             Shape = "real_human";
@@ -283,6 +394,12 @@ namespace EyeDock
             AvatarMode = "eyes";
             HeadShape = "fox";
             InitializedHeadsV70 = true;
+            HeadEyesEnabled = true;
+            HeadSleepEnabled = true;
+            HeadSleepSeconds = 15;
+            HeadMotionEnabled = true;
+            HeadLaughEnabled = true;
+            InitializedHeadControlsV72 = true;
         }
 
         public void Normalize()
@@ -320,8 +437,19 @@ namespace EyeDock
                 HeadShape = "fox";
                 InitializedHeadsV70 = true;
             }
-            if (!string.Equals(AvatarMode, "heads", StringComparison.OrdinalIgnoreCase)) AvatarMode = "eyes";
-            else AvatarMode = "heads";
+            if (!InitializedHeadControlsV72)
+            {
+                HeadEyesEnabled = true;
+                HeadSleepEnabled = true;
+                HeadSleepSeconds = 15;
+                HeadMotionEnabled = true;
+                HeadLaughEnabled = true;
+                InitializedHeadControlsV72 = true;
+            }
+            if (HeadSleepSeconds < 5 || HeadSleepSeconds > 300) HeadSleepSeconds = 15;
+            if (string.Equals(AvatarMode, "heads", StringComparison.OrdinalIgnoreCase)) AvatarMode = "heads";
+            else if (string.Equals(AvatarMode, "faces", StringComparison.OrdinalIgnoreCase)) AvatarMode = "faces";
+            else AvatarMode = "eyes";
             if (string.IsNullOrEmpty(HeadShape)) HeadShape = "fox";
             if (!string.Equals(Language, "en", StringComparison.OrdinalIgnoreCase)) Language = "ar";
             else Language = "en";
@@ -1243,58 +1371,105 @@ namespace EyeDock
     {
         private static readonly object CacheLock = new object();
         private static readonly Dictionary<string, Bitmap> SpriteCache = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+        private static Func<string, CustomFaceProfile> _customProfileProvider;
+        private static Func<string, string> _customImagePathProvider;
 
-        private struct HeadEyeSpec
+        public static void RegisterCustomFaceProvider(Func<string, CustomFaceProfile> profileGetter, Func<string, string> imagePathGetter)
         {
-            public float LX, RX, EY, ERX, ERY;
-            public Color Lid;
-            public bool IsSkull;
+            _customProfileProvider = profileGetter;
+            _customImagePathProvider = imagePathGetter;
+        }
 
-            public HeadEyeSpec(float lx, float rx, float ey, float erx, float ery, int r, int g, int b, bool isSkull)
+        public static bool IsCustomKey(string key)
+        {
+            return !string.IsNullOrEmpty(key) && key.StartsWith("custom:", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static void InvalidateCustomSprite(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            lock (CacheLock)
             {
-                LX = lx; RX = rx; EY = ey; ERX = erx; ERY = ery;
-                Lid = Color.FromArgb(255, r, g, b);
-                IsSkull = isSkull;
+                Bitmap old;
+                if (SpriteCache.TryGetValue(key, out old))
+                {
+                    SpriteCache.Remove(key);
+                    try { if (old != null) old.Dispose(); } catch { }
+                }
             }
         }
 
-        // Exact pixel-verified eye socket coordinates (160x160 sprite space) + sampled fur/skin eyelid colors for all 34 heads!
+        public struct HeadEyeSpec
+        {
+            public float LX, LY, RX, RY, ERX, ERY;
+            public float MouthX, MouthY, MouthW;
+            public Color Lid;
+            public bool IsSkull;
+            public bool IsCustomHuman;
+
+            public HeadEyeSpec(float lx, float ly, float rx, float ry, float erx, float ery, int r, int g, int b, bool isSkull)
+            {
+                LX = lx; LY = ly; RX = rx; RY = ry; ERX = erx; ERY = ery;
+                MouthX = 0f; MouthY = 0f; MouthW = 0f;
+                Lid = Color.FromArgb(255, r, g, b);
+                IsSkull = isSkull;
+                IsCustomHuman = false;
+            }
+
+            public static HeadEyeSpec FromCustom(CustomFaceProfile p)
+            {
+                HeadEyeSpec s = new HeadEyeSpec(
+                    p.LX, p.LY, p.RX, p.RY,
+                    Math.Max(4f, p.ERX), Math.Max(3f, p.ERY),
+                    Math.Max(0, Math.Min(255, p.LidR)),
+                    Math.Max(0, Math.Min(255, p.LidG)),
+                    Math.Max(0, Math.Min(255, p.LidB)),
+                    false);
+                s.MouthX = p.MouthX;
+                s.MouthY = p.MouthY;
+                s.MouthW = p.MouthW;
+                s.IsCustomHuman = true;
+                return s;
+            }
+        }
+
+        // Exact pixel-verified eye socket coordinates (160x160 sprite space) + sampled fur/skin eyelid colors for ALL 34 heads!
         private static readonly Dictionary<string, HeadEyeSpec> EyeSpecs = new Dictionary<string, HeadEyeSpec>(StringComparer.OrdinalIgnoreCase)
         {
-            { "fox",           new HeadEyeSpec(56.5f, 103.5f, 91.5f, 11.5f, 10.8f, 198, 98, 42, false) },
-            { "raccoon",       new HeadEyeSpec(54.5f, 105.5f, 84.5f, 10.5f, 10.0f, 40, 38, 40, false) },
-            { "moose",         new HeadEyeSpec(65.5f, 97.5f,  81.5f, 7.6f,  9.2f,  118, 76, 46, false) },
-            { "squirrel",      new HeadEyeSpec(55.9f, 104.1f, 91.2f, 8.8f,  11.5f, 217, 171, 130, false) },
-            { "wolf",          new HeadEyeSpec(60.0f, 100.0f, 77.5f, 9.0f,  7.6f,  156, 152, 146, false) },
-            { "polar_bear",    new HeadEyeSpec(56.1f, 103.9f, 68.1f, 7.5f,  7.5f,  220, 212, 198, false) },
-            { "deer",          new HeadEyeSpec(58.0f, 102.0f, 92.9f, 11.2f, 10.6f, 208, 164, 127, false) },
-            { "badger",        new HeadEyeSpec(56.0f, 104.0f, 79.0f, 9.5f,  9.5f,  36, 34, 34, false) },
-            { "monkey",        new HeadEyeSpec(62.6f, 97.4f,  72.6f, 7.8f,  6.8f,  144, 84, 56, false) },
-            { "cow",           new HeadEyeSpec(60.5f, 99.5f,  79.5f, 8.5f,  10.0f, 144, 84, 52, false) },
-            { "skunk",         new HeadEyeSpec(56.5f, 103.5f, 83.0f, 10.0f, 9.5f,  34, 34, 38, false) },
-            { "rabbit",        new HeadEyeSpec(62.0f, 98.0f,  104.0f,8.2f,  10.0f, 198, 188, 180, false) },
-            { "sheep",         new HeadEyeSpec(60.6f, 99.4f,  82.3f, 8.9f,  7.8f,  218, 204, 190, false) },
-            { "pig",           new HeadEyeSpec(58.3f, 101.7f, 76.6f, 6.8f,  6.8f,  234, 160, 152, false) },
-            { "dog",           new HeadEyeSpec(59.5f, 100.5f, 76.0f, 9.5f,  9.2f,  166, 102, 54, false) },
-            { "duck",          new HeadEyeSpec(52.6f, 107.4f, 77.4f, 9.5f,  11.8f, 232, 218, 164, false) },
-            { "falcon",        new HeadEyeSpec(54.0f, 106.0f, 64.5f, 10.2f, 8.5f,  124, 90, 62, false) },
-            { "lion",          new HeadEyeSpec(61.9f, 98.1f,  77.2f, 7.8f,  8.3f,  192, 130, 62, false) },
-            { "tiger",         new HeadEyeSpec(55.0f, 105.0f, 72.5f, 10.2f, 9.2f,  222, 148, 72, false) },
-            { "parrot",        new HeadEyeSpec(51.0f, 109.0f, 64.5f, 7.6f,  8.0f,  226, 212, 196, false) },
-            { "pigeon",        new HeadEyeSpec(54.8f, 105.2f, 51.7f, 6.6f,  8.4f,  119, 118, 139, false) },
-            { "cat",           new HeadEyeSpec(53.5f, 106.5f, 89.0f, 13.0f, 12.0f, 214, 162, 106, false) },
-            { "hamster",       new HeadEyeSpec(55.1f, 104.9f, 70.1f, 8.9f,  10.3f, 215, 149, 85, false) },
-            { "panda",         new HeadEyeSpec(54.0f, 106.0f, 82.0f, 9.5f,  9.5f,  34, 34, 38, false) },
-            { "snake",         new HeadEyeSpec(48.0f, 112.0f, 50.5f, 11.5f, 15.8f, 116, 160, 58, false) },
-            { "crocodile",     new HeadEyeSpec(56.5f, 103.5f, 53.0f, 8.5f,  11.5f, 108, 134, 56, false) },
-            { "cockatiel",     new HeadEyeSpec(55.0f, 105.0f, 87.8f, 6.5f,  7.5f,  238, 232, 192, false) },
-            { "shark",         new HeadEyeSpec(55.2f, 104.8f, 73.5f, 7.2f,  9.6f,  116, 150, 169, false) },
-            { "elephant",      new HeadEyeSpec(61.7f, 98.3f,  79.8f, 6.5f,  6.5f,  160, 151, 143, false) },
-            { "horse",         new HeadEyeSpec(63.0f, 111.0f, 71.0f, 8.4f,  10.8f, 162, 100, 62, false) },
-            { "happy_fox",     new HeadEyeSpec(57.0f, 103.0f, 90.0f, 11.0f, 10.5f, 202, 92, 36, false) },
-            { "skull",         new HeadEyeSpec(60.5f, 99.5f,  70.0f, 13.0f, 10.5f, 224, 206, 174, true) },
-            { "cracked_skull", new HeadEyeSpec(58.5f, 101.5f, 73.0f, 14.0f, 12.0f, 200, 182, 154, true) },
-            { "raven",         new HeadEyeSpec(59.0f, 101.0f, 61.0f, 8.0f,  8.5f,  38, 40, 46, false) }
+            { "fox",           new HeadEyeSpec(56.5f, 91.5f, 103.5f, 91.5f, 12.8f, 11.8f, 198, 98, 42, false) },
+            { "raccoon",       new HeadEyeSpec(54.5f, 84.5f, 105.5f, 84.5f, 11.2f, 10.5f, 40, 38, 40, false) },
+            { "moose",         new HeadEyeSpec(64.5f, 82.0f, 98.5f,  82.0f, 8.0f,  9.2f,  118, 76, 46, false) },
+            { "squirrel",      new HeadEyeSpec(54.5f, 90.5f, 105.5f, 90.5f, 12.0f, 13.0f, 217, 171, 130, false) },
+            { "wolf",          new HeadEyeSpec(59.5f, 77.0f, 100.5f, 77.0f, 11.0f, 7.2f,  156, 152, 146, false) },
+            { "polar_bear",    new HeadEyeSpec(56.0f, 68.0f, 104.0f, 68.0f, 8.2f,  8.2f,  220, 212, 198, false) },
+            { "deer",          new HeadEyeSpec(56.5f, 92.5f, 103.5f, 92.5f, 12.5f, 12.0f, 208, 164, 127, false) },
+            { "badger",        new HeadEyeSpec(56.5f, 83.0f, 103.5f, 83.0f, 9.2f,  9.2f,  34, 34, 36, false) },
+            { "monkey",        new HeadEyeSpec(62.5f, 72.5f, 97.5f,  72.5f, 8.8f,  8.2f,  144, 84, 56, false) },
+            { "cow",           new HeadEyeSpec(59.5f, 80.5f, 100.5f, 80.5f, 9.5f,  10.2f, 152, 92, 58, false) },
+            { "skunk",         new HeadEyeSpec(56.5f, 83.0f, 103.5f, 83.0f, 11.6f, 11.0f, 34, 34, 38, false) },
+            { "rabbit",        new HeadEyeSpec(60.5f, 104.5f,99.5f,  104.5f,10.0f, 11.5f, 198, 188, 180, false) },
+            { "sheep",         new HeadEyeSpec(60.0f, 82.5f, 100.0f, 82.5f, 10.2f, 9.2f,  218, 204, 190, false) },
+            { "pig",           new HeadEyeSpec(58.0f, 76.5f, 102.0f, 76.5f, 8.0f,  8.2f,  234, 160, 152, false) },
+            { "dog",           new HeadEyeSpec(59.5f, 76.0f, 100.5f, 76.0f, 10.5f, 10.0f, 166, 102, 54, false) },
+            { "duck",          new HeadEyeSpec(52.0f, 77.5f, 108.0f, 77.5f, 11.5f, 13.5f, 232, 218, 164, false) },
+            { "falcon",        new HeadEyeSpec(52.0f, 55.2f, 109.0f, 54.8f, 12.2f, 10.8f, 122, 86, 56, false) },
+            { "lion",          new HeadEyeSpec(61.5f, 77.0f, 98.5f,  77.0f, 9.0f,  9.0f,  192, 130, 62, false) },
+            { "tiger",         new HeadEyeSpec(54.0f, 74.5f, 106.0f, 74.5f, 11.8f, 9.0f,  222, 148, 72, false) },
+            { "parrot",        new HeadEyeSpec(51.0f, 51.5f, 109.0f, 51.5f, 7.6f,  8.8f,  232, 220, 206, false) },
+            { "pigeon",        new HeadEyeSpec(54.5f, 51.5f, 105.5f, 51.5f, 7.8f,  9.5f,  119, 118, 139, false) },
+            { "cat",           new HeadEyeSpec(53.0f, 89.5f, 107.0f, 89.5f, 13.8f, 12.8f, 214, 162, 106, false) },
+            { "hamster",       new HeadEyeSpec(55.0f, 70.0f, 105.0f, 70.0f, 9.8f,  10.8f, 215, 149, 85, false) },
+            { "panda",         new HeadEyeSpec(53.5f, 82.0f, 106.5f, 82.0f, 10.2f, 10.2f, 34, 34, 38, false) },
+            { "snake",         new HeadEyeSpec(47.0f, 50.5f, 113.0f, 50.5f, 14.0f, 17.0f, 116, 160, 58, false) },
+            { "crocodile",     new HeadEyeSpec(56.5f, 52.0f, 103.5f, 52.0f, 10.5f, 13.5f, 108, 134, 56, false) },
+            { "cockatiel",     new HeadEyeSpec(52.5f, 87.5f, 107.5f, 87.5f, 6.8f,  7.8f,  238, 232, 192, false) },
+            { "shark",         new HeadEyeSpec(53.0f, 74.0f, 107.0f, 74.0f, 8.5f,  10.5f, 116, 150, 169, false) },
+            { "elephant",      new HeadEyeSpec(61.5f, 79.5f, 98.5f,  79.5f, 7.8f,  7.8f,  160, 151, 143, false) },
+            { "horse",         new HeadEyeSpec(61.5f, 71.5f, 114.2f, 71.0f, 8.2f,  10.8f, 162, 100, 62, false) },
+            { "happy_fox",     new HeadEyeSpec(57.0f, 90.0f, 103.0f, 90.0f, 12.2f, 11.2f, 202, 92, 36, false) },
+            { "skull",         new HeadEyeSpec(60.5f, 70.0f, 99.5f,  70.0f, 13.5f, 11.0f, 224, 206, 174, true) },
+            { "cracked_skull", new HeadEyeSpec(58.5f, 73.0f, 101.5f, 73.0f, 14.5f, 12.2f, 200, 182, 154, true) },
+            { "raven",         new HeadEyeSpec(57.5f, 52.0f, 102.5f, 52.0f, 7.5f,  7.5f,  38, 40, 46, false) }
         };
 
         public static readonly HeadMeta[] Heads = new HeadMeta[]
@@ -1346,6 +1521,16 @@ namespace EyeDock
 
         public static HeadMeta GetMeta(string key)
         {
+            if (IsCustomKey(key))
+            {
+                CustomFaceProfile p = _customProfileProvider != null ? _customProfileProvider(key) : null;
+                string label = (p != null && !string.IsNullOrEmpty(p.Name)) ? p.Name : L10n.T("وجه شخصي", "My Face");
+                return new HeadMeta(
+                    key, label, label,
+                    HeadMotionKind.AlertTilt, 1.05f, 11.5f, 5.2f, 3.8f, 1.6f, 1.1f, 0.0f,
+                    "وجه بشري تفاعلي — عيون، نوم، هزّ، وضحك عند النقر المزدوج!",
+                    "Interactive human face — eyes, sleep, shake & double-click laugh!");
+            }
             for (int i = 0; i < Heads.Length; i++)
             {
                 if (string.Equals(Heads[i].Key, key, StringComparison.OrdinalIgnoreCase))
@@ -1363,6 +1548,26 @@ namespace EyeDock
                 if (SpriteCache.TryGetValue(key, out existing)) return existing;
 
                 Bitmap loaded = null;
+                if (IsCustomKey(key))
+                {
+                    try
+                    {
+                        string customPath = _customImagePathProvider != null ? _customImagePathProvider(key) : null;
+                        if (!string.IsNullOrEmpty(customPath) && File.Exists(customPath))
+                        {
+                            byte[] rawBytes = File.ReadAllBytes(customPath);
+                            using (MemoryStream ms = new MemoryStream(rawBytes))
+                            using (Image tmp = Image.FromStream(ms))
+                            {
+                                loaded = new Bitmap(tmp);
+                            }
+                        }
+                    }
+                    catch { }
+                    if (loaded != null) SpriteCache[key] = loaded;
+                    return loaded;
+                }
+
                 try
                 {
                     Assembly asm = Assembly.GetExecutingAssembly();
@@ -1418,11 +1623,45 @@ namespace EyeDock
             bool isDragging,
             bool isDropTarget)
         {
+            DrawHead(g, bounds, headKey, lookX, lookY, blinkAmount, phase, sleepBlend,
+                clickBounce, wakeBounce, tongueProgress, hovered, holdProgress, isDragging, isDropTarget,
+                true, true, 0f, 1f, 0f, null, null);
+        }
+
+        public static void DrawHead(
+            Graphics g,
+            RectangleF bounds,
+            string headKey,
+            float lookX,
+            float lookY,
+            float blinkAmount,
+            float phase,
+            float sleepBlend,
+            float clickBounce,
+            float wakeBounce,
+            float tongueProgress,
+            bool hovered,
+            float holdProgress,
+            bool isDragging,
+            bool isDropTarget,
+            bool eyesEnabled,
+            bool motionEnabled,
+            float laughBlend,
+            float laughIntensity,
+            float shakeBlend,
+            Bitmap customSpriteOverride,
+            CustomFaceProfile customProfileOverride)
+        {
             if (bounds.Width < 12f || bounds.Height < 12f) return;
 
             HeadMeta meta = GetMeta(headKey);
-            Bitmap sprite = GetSprite(meta.Key);
-            if (sprite == null) return;
+            Bitmap sprite = customSpriteOverride ?? GetSprite(meta.Key);
+            if (sprite == null)
+            {
+                meta = Heads[0];
+                sprite = GetSprite(meta.Key);
+                if (sprite == null) return;
+            }
 
             g.SmoothingMode = SmoothingMode.HighQuality;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -1434,111 +1673,115 @@ namespace EyeDock
             float unit = Math.Min(bounds.Width, bounds.Height) / 86f;
             float awake = 1f - Math.Max(0f, Math.Min(1f, sleepBlend));
             float t = phase * meta.Speed + meta.PhaseOffset;
+            float motionMult = motionEnabled ? 1f : 0f;
 
-            // Compute each head's UNIQUE movement pattern!
+            // Compute each head's UNIQUE movement pattern (respects HeadMotionEnabled!)
             float animX = 0f;
             float animY = 0f;
             float animRot = 0f;
             float scaleX = 1f;
             float scaleY = 1f;
 
-            switch (meta.Motion)
+            if (motionEnabled)
             {
-                case HeadMotionKind.AlertTilt:
-                    animX = (float)Math.Sin(t * 0.9) * meta.SwayAmp;
-                    animY = (float)(-Math.Abs(Math.Sin(t * 1.4)) * meta.BounceAmp);
-                    animRot = (float)(Math.Sin(t * 0.65) * 4.5 + Math.Sin(t * 2.1) * 1.4);
-                    break;
-                case HeadMotionKind.PeekSide:
-                    animX = (float)Math.Sin(t * 1.15) * meta.SwayAmp * 1.35f;
-                    animY = (float)Math.Abs(Math.Sin(t * 1.15)) * -1.4f;
-                    animRot = (float)Math.Sin(t * 1.15) * 9.5f;
-                    break;
-                case HeadMotionKind.HeavyNod:
-                    animX = (float)Math.Sin(t * 0.72) * meta.SwayAmp;
-                    animY = (float)Math.Sin(t * 1.44) * meta.BounceAmp;
-                    animRot = (float)Math.Sin(t * 0.72) * 5.2f;
-                    break;
-                case HeadMotionKind.TwitchHop:
-                    double hop = Math.Max(0.0, Math.Sin(t * 2.2));
-                    double twitch = Math.Pow(Math.Max(0.0, Math.Sin(t * 0.9)), 9.0) * Math.Sin(t * 9.0);
-                    animX = (float)(Math.Sin(t * 1.3) * meta.SwayAmp * 0.7 + twitch * 3.8);
-                    animY = (float)(-hop * hop * meta.BounceAmp * 1.4);
-                    animRot = (float)(twitch * 11.0 + Math.Sin(t * 1.5) * 3.2);
-                    scaleY = 1f + (float)(hop * 0.045);
-                    scaleX = 1f - (float)(hop * 0.025);
-                    break;
-                case HeadMotionKind.PredatorTrack:
-                    animX = (float)Math.Sin(t * 0.85) * meta.SwayAmp;
-                    animY = (float)(Math.Cos(t * 1.7) * meta.BounceAmp * 0.6 + 0.6f);
-                    animRot = (float)Math.Sin(t * 0.85) * 3.5f;
-                    break;
-                case HeadMotionKind.GentleRock:
-                    animX = (float)Math.Sin(t * 0.8) * meta.SwayAmp;
-                    animY = (float)Math.Sin(t * 1.6) * meta.BounceAmp * 0.85f;
-                    animRot = (float)Math.Sin(t * 0.8) * 6.8f;
-                    break;
-                case HeadMotionKind.StubbornBob:
-                    animX = (float)Math.Sin(t * 1.1) * meta.SwayAmp;
-                    animY = (float)(Math.Sin(t * 2.2) * meta.BounceAmp);
-                    animRot = (float)Math.Sin(t * 1.1) * 4.0f;
-                    if (meta.Key == "crocodile" && clickBounce > 0.02f)
-                    {
-                        scaleY = 1f - 0.14f * (float)Math.Sin(clickBounce * Math.PI);
-                        scaleX = 1f + 0.11f * (float)Math.Sin(clickBounce * Math.PI);
-                    }
-                    break;
-                case HeadMotionKind.PlayfulWobble:
-                    animX = (float)Math.Sin(t * 1.45) * meta.SwayAmp;
-                    animY = (float)(-Math.Abs(Math.Cos(t * 1.45)) * meta.BounceAmp);
-                    animRot = (float)Math.Sin(t * 1.45) * 11.5f;
-                    break;
-                case HeadMotionKind.BeatBob:
-                    double beat = Math.Abs(Math.Sin(t * 2.2));
-                    animX = (float)Math.Sin(t * 1.1) * meta.SwayAmp * 0.8f;
-                    animY = (float)(-Math.Pow(beat, 1.5) * meta.BounceAmp * 1.45f);
-                    animRot = (float)Math.Sin(t * 1.1) * 9.0f;
-                    scaleY = 1f + (float)(beat * 0.04);
-                    break;
-                case HeadMotionKind.StrutBob:
-                    double strut = Math.Sin(t * 2.4);
-                    animX = (float)(strut * meta.SwayAmp * 1.8f);
-                    animY = (float)(-Math.Abs(Math.Sin(t * 2.4)) * meta.BounceAmp * 1.3f);
-                    animRot = (float)(Math.Cos(t * 2.4) * 5.0f);
-                    scaleX = 1f + (float)(strut * 0.05f);
-                    break;
-                case HeadMotionKind.CatSway:
-                    animX = (float)Math.Sin(t * 0.78) * meta.SwayAmp;
-                    animY = (float)Math.Sin(t * 1.56) * meta.BounceAmp * 0.7f;
-                    animRot = (float)(Math.Sin(t * 0.78) * 6.5 + Math.Sin(t * 1.56) * 1.8);
-                    break;
-                case HeadMotionKind.Slither:
-                    animX = (float)(Math.Sin(t * 1.45) * meta.SwayAmp * 1.25f);
-                    animY = (float)(Math.Sin(t * 2.90) * meta.BounceAmp * 0.85f);
-                    animRot = (float)(Math.Cos(t * 1.45) * 7.5f);
-                    break;
-                case HeadMotionKind.SwimFigure8:
-                    animX = (float)(Math.Sin(t * 1.15) * meta.SwayAmp * 1.35f);
-                    animY = (float)(Math.Sin(t * 2.30) * meta.BounceAmp * 1.15f);
-                    animRot = (float)(Math.Cos(t * 1.15) * 9.5f);
-                    break;
-                case HeadMotionKind.GhostFloat:
-                    animX = (float)(Math.Sin(t * 0.75) * meta.SwayAmp);
-                    animY = (float)(Math.Sin(t * 1.50) * meta.BounceAmp * 1.3f);
-                    animRot = (float)(Math.Sin(t * 0.75) * 6.0f);
-                    if (meta.Key == "cracked_skull")
-                    {
-                        double jitter = Math.Pow(Math.Max(0.0, Math.Sin(t * 1.4)), 14.0) * Math.Sin(t * 18.0);
-                        animX += (float)(jitter * 3.0);
-                        animRot += (float)(jitter * 8.0);
-                    }
-                    break;
-                case HeadMotionKind.GothicTilt:
-                    double snap = Math.Tanh(Math.Sin(t * 0.85) * 3.2);
-                    animX = (float)(snap * meta.SwayAmp * 0.8f);
-                    animY = (float)(-Math.Abs(Math.Sin(t * 1.7)) * meta.BounceAmp * 0.7f);
-                    animRot = (float)(snap * 14.0);
-                    break;
+                switch (meta.Motion)
+                {
+                    case HeadMotionKind.AlertTilt:
+                        animX = (float)Math.Sin(t * 0.9) * meta.SwayAmp;
+                        animY = (float)(-Math.Abs(Math.Sin(t * 1.4)) * meta.BounceAmp);
+                        animRot = (float)(Math.Sin(t * 0.65) * 4.5 + Math.Sin(t * 2.1) * 1.4);
+                        break;
+                    case HeadMotionKind.PeekSide:
+                        animX = (float)Math.Sin(t * 1.15) * meta.SwayAmp * 1.35f;
+                        animY = (float)Math.Abs(Math.Sin(t * 1.15)) * -1.4f;
+                        animRot = (float)Math.Sin(t * 1.15) * 9.5f;
+                        break;
+                    case HeadMotionKind.HeavyNod:
+                        animX = (float)Math.Sin(t * 0.72) * meta.SwayAmp;
+                        animY = (float)Math.Sin(t * 1.44) * meta.BounceAmp;
+                        animRot = (float)Math.Sin(t * 0.72) * 5.2f;
+                        break;
+                    case HeadMotionKind.TwitchHop:
+                        double hop = Math.Max(0.0, Math.Sin(t * 2.2));
+                        double twitch = Math.Pow(Math.Max(0.0, Math.Sin(t * 0.9)), 9.0) * Math.Sin(t * 9.0);
+                        animX = (float)(Math.Sin(t * 1.3) * meta.SwayAmp * 0.7 + twitch * 3.8);
+                        animY = (float)(-hop * hop * meta.BounceAmp * 1.4);
+                        animRot = (float)(twitch * 11.0 + Math.Sin(t * 1.5) * 3.2);
+                        scaleY = 1f + (float)(hop * 0.045);
+                        scaleX = 1f - (float)(hop * 0.025);
+                        break;
+                    case HeadMotionKind.PredatorTrack:
+                        animX = (float)Math.Sin(t * 0.85) * meta.SwayAmp;
+                        animY = (float)(Math.Cos(t * 1.7) * meta.BounceAmp * 0.6 + 0.6f);
+                        animRot = (float)Math.Sin(t * 0.85) * 3.5f;
+                        break;
+                    case HeadMotionKind.GentleRock:
+                        animX = (float)Math.Sin(t * 0.8) * meta.SwayAmp;
+                        animY = (float)Math.Sin(t * 1.6) * meta.BounceAmp * 0.85f;
+                        animRot = (float)Math.Sin(t * 0.8) * 6.8f;
+                        break;
+                    case HeadMotionKind.StubbornBob:
+                        animX = (float)Math.Sin(t * 1.1) * meta.SwayAmp;
+                        animY = (float)(Math.Sin(t * 2.2) * meta.BounceAmp);
+                        animRot = (float)Math.Sin(t * 1.1) * 4.0f;
+                        if (meta.Key == "crocodile" && clickBounce > 0.02f)
+                        {
+                            scaleY = 1f - 0.14f * (float)Math.Sin(clickBounce * Math.PI);
+                            scaleX = 1f + 0.11f * (float)Math.Sin(clickBounce * Math.PI);
+                        }
+                        break;
+                    case HeadMotionKind.PlayfulWobble:
+                        animX = (float)Math.Sin(t * 1.45) * meta.SwayAmp;
+                        animY = (float)(-Math.Abs(Math.Cos(t * 1.45)) * meta.BounceAmp);
+                        animRot = (float)Math.Sin(t * 1.45) * 11.5f;
+                        break;
+                    case HeadMotionKind.BeatBob:
+                        double beat = Math.Abs(Math.Sin(t * 2.2));
+                        animX = (float)Math.Sin(t * 1.1) * meta.SwayAmp * 0.8f;
+                        animY = (float)(-Math.Pow(beat, 1.5) * meta.BounceAmp * 1.45f);
+                        animRot = (float)Math.Sin(t * 1.1) * 9.0f;
+                        scaleY = 1f + (float)(beat * 0.04);
+                        break;
+                    case HeadMotionKind.StrutBob:
+                        double strut = Math.Sin(t * 2.4);
+                        animX = (float)(strut * meta.SwayAmp * 1.8f);
+                        animY = (float)(-Math.Abs(Math.Sin(t * 2.4)) * meta.BounceAmp * 1.3f);
+                        animRot = (float)(Math.Cos(t * 2.4) * 5.0f);
+                        scaleX = 1f + (float)(strut * 0.05f);
+                        break;
+                    case HeadMotionKind.CatSway:
+                        animX = (float)Math.Sin(t * 0.78) * meta.SwayAmp;
+                        animY = (float)Math.Sin(t * 1.56) * meta.BounceAmp * 0.7f;
+                        animRot = (float)(Math.Sin(t * 0.78) * 6.5 + Math.Sin(t * 1.56) * 1.8);
+                        break;
+                    case HeadMotionKind.Slither:
+                        animX = (float)(Math.Sin(t * 1.45) * meta.SwayAmp * 1.25f);
+                        animY = (float)(Math.Sin(t * 2.90) * meta.BounceAmp * 0.85f);
+                        animRot = (float)(Math.Cos(t * 1.45) * 7.5f);
+                        break;
+                    case HeadMotionKind.SwimFigure8:
+                        animX = (float)(Math.Sin(t * 1.15) * meta.SwayAmp * 1.35f);
+                        animY = (float)(Math.Sin(t * 2.30) * meta.BounceAmp * 1.15f);
+                        animRot = (float)(Math.Cos(t * 1.15) * 9.5f);
+                        break;
+                    case HeadMotionKind.GhostFloat:
+                        animX = (float)(Math.Sin(t * 0.75) * meta.SwayAmp);
+                        animY = (float)(Math.Sin(t * 1.50) * meta.BounceAmp * 1.3f);
+                        animRot = (float)(Math.Sin(t * 0.75) * 6.0f);
+                        if (meta.Key == "cracked_skull")
+                        {
+                            double jitter = Math.Pow(Math.Max(0.0, Math.Sin(t * 1.4)), 14.0) * Math.Sin(t * 18.0);
+                            animX += (float)(jitter * 3.0);
+                            animRot += (float)(jitter * 8.0);
+                        }
+                        break;
+                    case HeadMotionKind.GothicTilt:
+                        double snap = Math.Tanh(Math.Sin(t * 0.85) * 3.2);
+                        animX = (float)(snap * meta.SwayAmp * 0.8f);
+                        animY = (float)(-Math.Abs(Math.Sin(t * 1.7)) * meta.BounceAmp * 0.7f);
+                        animRot = (float)(snap * 14.0);
+                        break;
+                }
             }
 
             // Smooth sleep blend: stop chasing mouse, droop head gently, breathe slowly!
@@ -1549,20 +1792,45 @@ namespace EyeDock
             float sleepTilt = sleepBlend * 11.5f;
             float sleepScale = 1f + sleepBlend * (breath * 0.036f - 0.045f);
 
+            // Interactive Head-Shake wobble (on mouse wiggle or manual shake trigger!)
+            float shakeX = 0f;
+            float shakeRot = 0f;
+            if (shakeBlend > 0.01f)
+            {
+                float sw = (float)Math.Sin(phase * 15.5);
+                shakeX = sw * 5.4f * shakeBlend;
+                shakeRot = sw * 16.5f * shakeBlend;
+                scaleX += Math.Abs(sw) * 0.04f * shakeBlend;
+            }
+
+            // Joyful Double/Multi-Click Laugh Animation!
+            float laughY = 0f;
+            float laughRot = 0f;
+            float giggleWave = 0f;
+            if (laughBlend > 0.01f)
+            {
+                float freq = 10.5f + laughIntensity * 2.2f;
+                giggleWave = (float)Math.Abs(Math.Sin(phase * freq));
+                laughY = -giggleWave * (5.0f + laughIntensity * 2.2f) * laughBlend;
+                laughRot = (float)Math.Sin(phase * (freq * 0.72f)) * (7.5f + laughIntensity * 2.8f) * laughBlend;
+                scaleX += (0.048f - giggleWave * 0.025f) * laughBlend;
+                scaleY += (giggleWave * 0.070f - 0.022f) * laughBlend;
+            }
+
             // Click & wake-up joyous spring bounce!
-            float clickLift = clickBounce > 0.01f ? (float)(-Math.Sin(clickBounce * Math.PI) * 5.2) : 0f;
+            float clickLift = clickBounce > 0.01f ? (float)(-Math.Sin(clickBounce * Math.PI) * 4.8) : 0f;
             float wakeLift = wakeBounce > 0.01f ? (float)(-Math.Sin(wakeBounce * Math.PI) * 6.5) : 0f;
             float hoverBoost = hovered ? 0.07f : 0f;
             float dragBoost = isDragging ? 0.08f : (isDropTarget ? 0.10f : (holdProgress * 0.05f));
 
-            float tx = (effLookX * meta.ShiftX + animX * awake) * unit;
-            float ty = (effLookY * meta.ShiftY + animY * awake + sleepDroopY + clickLift + wakeLift) * unit;
-            float rot = effLookX * meta.TiltDeg + animRot * awake + sleepTilt;
+            float tx = (effLookX * meta.ShiftX * motionMult + animX * awake + shakeX) * unit;
+            float ty = (effLookY * meta.ShiftY * motionMult + animY * awake + sleepDroopY + clickLift + wakeLift + laughY) * unit;
+            float rot = effLookX * meta.TiltDeg * motionMult + animRot * awake + sleepTilt + shakeRot + laughRot;
             float baseScale = (0.76f + hoverBoost + dragBoost) * sleepScale;
-            if (clickBounce > 0.01f && meta.Key != "crocodile")
+            if (clickBounce > 0.01f && meta.Key != "crocodile" && laughBlend < 0.1f)
             {
-                float bPop = (float)Math.Sin(clickBounce * Math.PI) * 0.09f;
-                scaleX += bPop * 0.7f;
+                float bPop = (float)Math.Sin(clickBounce * Math.PI) * 0.08f;
+                scaleX += bPop * 0.65f;
                 scaleY += bPop;
             }
 
@@ -1579,6 +1847,28 @@ namespace EyeDock
                     pgb.SurroundColors = new Color[] { Color.FromArgb(0, 0, 0, 0) };
                     g.FillPath(pgb, shPath);
                 }
+            }
+
+            // Resolve EyeSpec (built-in 34 heads or custom human face profile)
+            HeadEyeSpec eyeSpec = default(HeadEyeSpec);
+            bool hasEyeSpec = false;
+            if (customProfileOverride != null)
+            {
+                eyeSpec = HeadEyeSpec.FromCustom(customProfileOverride);
+                hasEyeSpec = true;
+            }
+            else if (IsCustomKey(meta.Key))
+            {
+                CustomFaceProfile cp = _customProfileProvider != null ? _customProfileProvider(meta.Key) : null;
+                if (cp != null)
+                {
+                    eyeSpec = HeadEyeSpec.FromCustom(cp);
+                    hasEyeSpec = true;
+                }
+            }
+            else
+            {
+                hasEyeSpec = EyeSpecs.TryGetValue(meta.Key, out eyeSpec);
             }
 
             GraphicsState st = g.Save();
@@ -1613,12 +1903,18 @@ namespace EyeDock
                     g.DrawImage(sprite, dst);
                 }
 
-                // Live Cursor-Tracking Pupils, Natural Blinking & Heavy Sleeping Closed Eyelids!
-                HeadEyeSpec eyeSpec;
-                if (EyeSpecs.TryGetValue(meta.Key, out eyeSpec))
+                // Live Cursor-Tracking Pupils, Natural Blinking, Sleep Eyelids & Happy Laughing Eyes (^ ^)!
+                if (hasEyeSpec)
                 {
-                    float eyeClose = ComputeHeadEyeClose(blinkAmount, sleepBlend, phase);
-                    DrawLivingHeadEyes(g, dst, eyeSpec, effLookX, effLookY, eyeClose, sleepBlend, phase);
+                    float effBlink = eyesEnabled ? blinkAmount : 0f;
+                    float eyeClose = ComputeHeadEyeClose(effBlink, sleepBlend, phase);
+                    DrawLivingHeadEyes(g, dst, eyeSpec, effLookX, effLookY, eyeClose, sleepBlend, laughBlend, giggleWave, eyesEnabled);
+
+                    // Rosy giggle cheeks & animated laughing mouth when laughing!
+                    if (laughBlend > 0.05f && !eyeSpec.IsSkull)
+                    {
+                        DrawLaughCheeksAndMouth(g, dst, eyeSpec, laughBlend, giggleWave);
+                    }
                 }
 
                 // SNAKE SIGNATURE: Animated Forked Crimson Tongue on Mouse Click!
@@ -1632,10 +1928,16 @@ namespace EyeDock
                 g.Restore(st);
             }
 
-            // Floating animated Z z z sleep bubbles when inactive for 15+ seconds!
+            // Floating animated Z z z sleep bubbles when sleeping!
             if (sleepBlend > 0.15f)
             {
                 DrawSleepZzz(g, cx + headSize * 0.22f, cy - headSize * 0.30f, unit, phase, sleepBlend);
+            }
+
+            // Floating joyful laugh bubbles when double/multi-clicked!
+            if (laughBlend > 0.10f)
+            {
+                DrawLaughBubbles(g, cx, cy - headSize * 0.34f, headSize * 0.34f, unit, phase, laughBlend, laughIntensity);
             }
         }
 
@@ -1657,41 +1959,52 @@ namespace EyeDock
 
         private static void DrawLivingHeadEyes(
             Graphics g, RectangleF dst, HeadEyeSpec spec,
-            float lookX, float lookY, float eyeClose, float sleepBlend, float phase)
+            float lookX, float lookY, float eyeClose, float sleepBlend, float laughBlend, float giggleWave, bool eyesEnabled)
         {
+            // If user toggled live eyes OFF and we aren't sleeping or laughing, preserve original sprite/photo eyes untouched!
+            if (!eyesEnabled && sleepBlend < 0.04f && laughBlend < 0.08f) return;
+
             float sx = dst.Width / 160f;
             float sy = dst.Height / 160f;
             float[] exs = new float[] { spec.LX, spec.RX };
+            float[] eys = new float[] { spec.LY, spec.RY };
 
-            Color lidLight = ControlPaint.Light(spec.Lid, 0.28f);
+            Color lidLight = ControlPaint.Light(spec.Lid, 0.24f);
             Color lidMid = spec.Lid;
             Color lidDark = ControlPaint.Dark(spec.Lid, 0.28f);
-            Color lashInk = Color.FromArgb(235, Math.Max(8, spec.Lid.R / 5), Math.Max(8, spec.Lid.G / 5), Math.Max(8, spec.Lid.B / 5));
+            bool darkFur = (spec.Lid.R + spec.Lid.G + spec.Lid.B) < 165;
+            Color lashInk = darkFur
+                ? Color.FromArgb(215, 168, 176, 192)
+                : Color.FromArgb(240, Math.Max(8, spec.Lid.R / 5), Math.Max(8, spec.Lid.G / 5), Math.Max(8, spec.Lid.B / 5));
 
             for (int i = 0; i < 2; i++)
             {
                 float ex = dst.X + exs[i] * sx;
-                float ey = dst.Y + spec.EY * sy;
+                float ey = dst.Y + eys[i] * sy;
                 float erx = spec.ERX * sx;
                 float ery = spec.ERY * sy;
-                float ew = erx * 2f;
-                float eh = ery * 2f;
-
                 if (erx < 1.5f || ery < 1.5f) continue;
+
+                // Slightly expanded cover clip for blink/sleep/laugh so 100% of dark eye rims are cleanly hidden!
+                float lidScale = (eyeClose > 0.02f || laughBlend > 0.08f) ? 1.09f : 1.00f;
+                float crx = erx * lidScale;
+                float cry = ery * lidScale;
+                float cw = crx * 2f;
+                float ch = cry * 2f;
 
                 GraphicsState eyeState = g.Save();
                 try
                 {
-                    using (GraphicsPath eyePath = new GraphicsPath())
+                    using (GraphicsPath clipPath = new GraphicsPath())
                     {
-                        eyePath.AddEllipse(ex - erx, ey - ery, ew, eh);
-                        g.SetClip(eyePath, CombineMode.Intersect);
+                        clipPath.AddEllipse(ex - crx, ey - cry, cw, ch);
+                        g.SetClip(clipPath, CombineMode.Intersect);
 
-                        // 1. Live Cursor-Tracking Glossy Pupils (or eerie spectral skull orbs!)
-                        if (eyeClose < 0.88f)
+                        // 1. Live Cursor-Tracking Glossy Pupils (Zero Double-Dot! Masked cleanly inside iris!)
+                        if (eyesEnabled && eyeClose < 0.86f && laughBlend < 0.45f)
                         {
-                            float px = ex + lookX * erx * 0.42f;
-                            float py = ey + lookY * ery * 0.36f;
+                            float px = ex + lookX * erx * (spec.IsCustomHuman ? 0.28f : 0.24f);
+                            float py = ey + lookY * ery * 0.20f;
 
                             if (spec.IsSkull)
                             {
@@ -1715,103 +2028,203 @@ namespace EyeDock
                                     }
                                 }
                             }
+                            else if (spec.IsCustomHuman)
+                            {
+                                // Realistic moving human iris + crisp specular glint with opaque-core sclera mask (zero double-iris!)
+                                float ir = Math.Max(1.8f, Math.Min(erx * 0.45f, ery * 0.78f));
+                                using (GraphicsPath irCover = new GraphicsPath())
+                                {
+                                    irCover.AddEllipse(ex - erx * 0.92f, ey - ery * 0.94f, erx * 1.84f, ery * 1.88f);
+                                    using (PathGradientBrush scBr = new PathGradientBrush(irCover))
+                                    {
+                                        ColorBlend scCb = new ColorBlend(3);
+                                        scCb.Colors = new Color[]
+                                        {
+                                            Color.FromArgb(0, 232, 226, 220),
+                                            Color.FromArgb(238, 240, 236, 232),
+                                            Color.FromArgb(248, 246, 243, 240)
+                                        };
+                                        scCb.Positions = new float[] { 0.0f, 0.34f, 1.0f };
+                                        scBr.InterpolationColors = scCb;
+                                        g.FillPath(scBr, irCover);
+                                    }
+                                }
+                                using (GraphicsPath irPath = new GraphicsPath())
+                                {
+                                    irPath.AddEllipse(px - ir, py - ir, ir * 2f, ir * 2f);
+                                    using (PathGradientBrush irBr = new PathGradientBrush(irPath))
+                                    {
+                                        irBr.CenterColor = Color.FromArgb(246, 98, 64, 40);
+                                        irBr.SurroundColors = new Color[] { Color.FromArgb(250, 32, 20, 14) };
+                                        g.FillPath(irBr, irPath);
+                                    }
+                                }
+                                float pr = ir * 0.50f;
+                                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(250, 12, 10, 14)))
+                                {
+                                    g.FillEllipse(pBr, px - pr, py - pr, pr * 2f, pr * 2f);
+                                }
+                                float gr1 = Math.Max(0.8f, ir * 0.27f);
+                                using (SolidBrush hi = new SolidBrush(Color.FromArgb(248, 255, 255, 255)))
+                                {
+                                    g.FillEllipse(hi, px - ir * 0.32f - gr1, py - ir * 0.32f - gr1, gr1 * 2f, gr1 * 2f);
+                                }
+                            }
                             else
                             {
-                                // Gently darken eye core to replace static baked catchlight when gaze shifts
-                                float irisDim = 0.60f + 0.25f * Math.Min(1f, (float)Math.Sqrt(lookX * lookX + lookY * lookY));
-                                using (PathGradientBrush veil = new PathGradientBrush(eyePath))
+                                // Opaque-core radial dark iris globe completely masks the sprite's static baked white catchlight
+                                // while preserving the animal's natural outer iris ring & white sclera! Zero double-dot ghosting!
+                                using (GraphicsPath globe = new GraphicsPath())
                                 {
-                                    veil.CenterColor = Color.FromArgb((int)(185 * irisDim), 10, 8, 12);
-                                    veil.SurroundColors = new Color[] { Color.FromArgb((int)(25 * irisDim), 10, 8, 12) };
-                                    g.FillPath(veil, eyePath);
+                                    float gx = erx * 0.84f;
+                                    float gy = ery * 0.84f;
+                                    globe.AddEllipse(ex - gx, ey - gy, gx * 2f, gy * 2f);
+                                    using (PathGradientBrush maskBr = new PathGradientBrush(globe))
+                                    {
+                                        ColorBlend cb = new ColorBlend(3);
+                                        cb.Colors = new Color[]
+                                        {
+                                            Color.FromArgb(0, 14, 10, 14),
+                                            Color.FromArgb(236, 14, 10, 14),
+                                            Color.FromArgb(248, 12, 10, 14)
+                                        };
+                                        cb.Positions = new float[] { 0.0f, 0.42f, 1.0f };
+                                        maskBr.InterpolationColors = cb;
+                                        g.FillPath(maskBr, globe);
+                                    }
                                 }
 
-                                // Smooth glossy 3D dark pupil shifting toward mouse cursor
-                                float prX = erx * 0.56f;
-                                float prY = ery * 0.58f;
-                                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(245, 12, 10, 14)))
+                                // Smooth glossy 3D dark pupil shifting naturally inside the iris toward cursor
+                                float prX = erx * 0.47f;
+                                float prY = ery * 0.49f;
+                                using (SolidBrush pBr = new SolidBrush(Color.FromArgb(250, 10, 8, 12)))
                                 {
                                     g.FillEllipse(pBr, px - prX, py - prY, prX * 2f, prY * 2f);
                                 }
 
-                                // Crisp primary & secondary moving specular catchlights!
+                                // Crisp SINGLE primary + subtle secondary moving specular catchlights!
                                 float gx1 = px - prX * 0.34f;
-                                float gy1 = py - prY * 0.38f;
-                                float gr1 = Math.Max(1.0f, erx * 0.27f);
-                                float gr2 = Math.Max(0.6f, erx * 0.13f);
-                                using (SolidBrush hi = new SolidBrush(Color.FromArgb(250, 255, 255, 255)))
-                                using (SolidBrush hi2 = new SolidBrush(Color.FromArgb(150, 218, 240, 255)))
+                                float gy1 = py - prY * 0.36f;
+                                float gr1 = Math.Max(1.0f, erx * 0.24f);
+                                float gr2 = Math.Max(0.55f, erx * 0.11f);
+                                using (SolidBrush hi = new SolidBrush(Color.FromArgb(252, 255, 255, 255)))
+                                using (SolidBrush hi2 = new SolidBrush(Color.FromArgb(140, 218, 240, 255)))
                                 {
                                     g.FillEllipse(hi, gx1 - gr1, gy1 - gr1, gr1 * 2f, gr1 * 2f);
-                                    g.FillEllipse(hi2, px + prX * 0.28f - gr2, py + prY * 0.32f - gr2, gr2 * 2f, gr2 * 2f);
+                                    g.FillEllipse(hi2, px + prX * 0.30f - gr2, py + prY * 0.32f - gr2, gr2 * 2f, gr2 * 2f);
                                 }
                             }
                         }
 
-                        // 2. Smooth 3D Upper (and cozy lower) Eyelid Closing for Blinking & 15s Sleep!
-                        // (For skulls, the spectral glowing orbs simply dim out into dark hollow sockets!)
-                        if (eyeClose > 0.02f && !spec.IsSkull)
+                        // 2A. Joyful Laughing Squinted Eyes (^  ^) when double/multi-clicked!
+                        if (laughBlend > 0.08f)
                         {
-                            float upperH = (eh + 3f) * Math.Min(1f, eyeClose * 0.92f + 0.08f * eyeClose);
-                            float lowerH = eh * 0.22f * eyeClose;
+                            if (spec.IsSkull)
+                            {
+                                // Skulls burst with cheerful golden-cyan glowing sockets while laughing!
+                                float or = Math.Max(2.2f, erx * (0.48f + giggleWave * 0.16f));
+                                using (GraphicsPath op = new GraphicsPath())
+                                {
+                                    op.AddEllipse(ex - or * 1.4f, ey - or * 1.4f, or * 2.8f, or * 2.8f);
+                                    using (PathGradientBrush og = new PathGradientBrush(op))
+                                    {
+                                        og.CenterColor = Color.FromArgb((int)(245 * laughBlend), 255, 232, 110);
+                                        og.SurroundColors = new Color[] { Color.FromArgb(0, 255, 160, 40) };
+                                        g.FillPath(og, op);
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                float lCov = Math.Min(1f, laughBlend * 1.35f);
+                                int aFill = (int)(255 * lCov);
+                                using (LinearGradientBrush lBr = new LinearGradientBrush(
+                                    new PointF(ex, ey - cry - 1f), new PointF(ex, ey + cry + 1f),
+                                    Color.FromArgb(aFill, lidLight), Color.FromArgb(aFill, lidDark)))
+                                {
+                                    ColorBlend cb = new ColorBlend(3);
+                                    cb.Colors = new Color[] { Color.FromArgb(aFill, lidDark), Color.FromArgb(aFill, lidMid), Color.FromArgb(aFill, lidDark) };
+                                    cb.Positions = new float[] { 0f, 0.50f, 1f };
+                                    lBr.InterpolationColors = cb;
+                                    g.FillPath(lBr, clipPath);
+                                }
+                                float penW = Math.Max(1.3f, Math.Min(2.8f, erx * 0.21f));
+                                float liftY = giggleWave * ery * 0.14f;
+                                using (Pen happyPen = new Pen(Color.FromArgb(aFill, lashInk.R, lashInk.G, lashInk.B), penW))
+                                {
+                                    happyPen.StartCap = LineCap.Round;
+                                    happyPen.EndCap = LineCap.Round;
+                                    g.DrawBezier(happyPen,
+                                        ex - erx * 0.78f, ey + ery * 0.16f - liftY,
+                                        ex - erx * 0.28f, ey - ery * 0.44f - liftY,
+                                        ex + erx * 0.28f, ey - ery * 0.44f - liftY,
+                                        ex + erx * 0.78f, ey + ery * 0.16f - liftY);
+                                }
+                            }
+                        }
+                        // 2B. Smooth 3D Upper & Lower Eyelid Closing for Blinking & Sleep!
+                        else if (eyeClose > 0.02f && !spec.IsSkull)
+                        {
+                            float upperH = (ch + 3f) * Math.Min(1f, eyeClose * 0.90f + 0.12f * eyeClose);
+                            float lowerH = ch * 0.24f * eyeClose;
 
-                            // Upper lid descending from top of eye socket with soft 3D spherical fur shading
+                            // Upper lid descending cleanly over entire socket with spherical 3D fur/skin shading
                             using (GraphicsPath uLid = new GraphicsPath())
                             {
-                                float lidBot = ey - ery - 1f + upperH;
-                                float curveDrop = Math.Min(ery * 0.45f, ery * 0.35f * eyeClose);
-                                uLid.AddRectangle(new RectangleF(ex - erx - 2f, ey - ery - 3f, ew + 4f, Math.Max(0f, upperH + 2f - curveDrop)));
-                                uLid.AddEllipse(ex - erx - 2f, lidBot - curveDrop * 1.4f, ew + 4f, Math.Max(2f, curveDrop * 2.2f));
+                                float lidBot = ey - cry - 1f + upperH;
+                                float curveDrop = Math.Min(cry * 0.42f, cry * 0.34f * eyeClose);
+                                uLid.AddRectangle(new RectangleF(ex - crx - 2f, ey - cry - 3f, cw + 4f, Math.Max(0f, upperH + 2f - curveDrop)));
+                                uLid.AddEllipse(ex - crx - 2f, lidBot - curveDrop * 1.35f, cw + 4f, Math.Max(2f, curveDrop * 2.2f));
                                 using (LinearGradientBrush lBr = new LinearGradientBrush(
-                                    new PointF(ex, ey - ery - 2f), new PointF(ex, Math.Max(ey - ery + 2f, lidBot + 1f)),
+                                    new PointF(ex, ey - cry - 2f), new PointF(ex, Math.Max(ey - cry + 2f, lidBot + 2f)),
                                     lidLight, lidDark))
                                 {
                                     ColorBlend cb = new ColorBlend(3);
                                     cb.Colors = new Color[] { lidDark, lidMid, lidDark };
-                                    cb.Positions = new float[] { 0f, 0.52f, 1f };
+                                    cb.Positions = new float[] { 0f, 0.50f, 1f };
                                     lBr.InterpolationColors = cb;
                                     g.FillPath(lBr, uLid);
                                 }
                             }
 
-                            // Lower lid subtly rising when squinting/sleeping
-                            if (lowerH > 0.6f)
+                            // Lower lid subtly rising so shut eyelids meet cleanly with zero dark gap!
+                            if (lowerH > 0.5f)
                             {
                                 using (SolidBrush lowBr = new SolidBrush(ControlPaint.Dark(lidMid, 0.08f)))
                                 {
-                                    g.FillRectangle(lowBr, ex - erx - 2f, ey + ery - lowerH, ew + 4f, lowerH + 3f);
+                                    g.FillRectangle(lowBr, ex - crx - 2f, ey + cry - lowerH, cw + 4f, lowerH + 3f);
                                 }
                             }
 
-                            // Soft vignette shadow around eye socket rim so closed lids blend seamlessly into surrounding fur!
-                            using (Pen rimShadow = new Pen(Color.FromArgb((int)(105 * eyeClose), lidDark.R, lidDark.G, lidDark.B), Math.Max(1.2f, erx * 0.18f)))
+                            // Soft vignette shadow around eye socket rim so closed lids blend seamlessly into fur/skin
+                            using (Pen rimShadow = new Pen(Color.FromArgb((int)(95 * eyeClose), lidDark.R, lidDark.G, lidDark.B), Math.Max(1.2f, erx * 0.16f)))
                             {
-                                g.DrawPath(rimShadow, eyePath);
+                                g.DrawPath(rimShadow, clipPath);
                             }
 
                             // Crisp curved closing-lash seam line (peaceful sleeping smile curve when shut!)
-                            float arcY = ey - ery + upperH * 0.86f;
-                            float penW = Math.Max(1.0f, Math.Min(2.4f, erx * 0.17f));
+                            float arcY = ey - cry + upperH * 0.85f;
+                            float penW = Math.Max(1.1f, Math.Min(2.4f, erx * 0.17f));
                             using (Pen lashPen = new Pen(lashInk, penW))
                             {
                                 lashPen.StartCap = LineCap.Round;
                                 lashPen.EndCap = LineCap.Round;
                                 if (eyeClose >= 0.72f)
                                 {
-                                    float cyClosed = ey + ery * 0.16f;
+                                    float cyClosed = ey + cry * 0.14f;
                                     g.DrawBezier(lashPen,
-                                        ex - erx * 0.80f, cyClosed - ery * 0.12f,
-                                        ex - erx * 0.30f, cyClosed + ery * 0.32f,
-                                        ex + erx * 0.30f, cyClosed + ery * 0.32f,
-                                        ex + erx * 0.80f, cyClosed - ery * 0.12f);
+                                        ex - crx * 0.74f, cyClosed - cry * 0.10f,
+                                        ex - crx * 0.28f, cyClosed + cry * 0.30f,
+                                        ex + crx * 0.28f, cyClosed + cry * 0.30f,
+                                        ex + crx * 0.74f, cyClosed - cry * 0.10f);
                                 }
                                 else
                                 {
                                     g.DrawBezier(lashPen,
-                                        ex - erx * 0.88f, arcY - ery * 0.08f,
-                                        ex - erx * 0.30f, arcY + ery * 0.22f,
-                                        ex + erx * 0.30f, arcY + ery * 0.22f,
-                                        ex + erx * 0.88f, arcY - ery * 0.08f);
+                                        ex - crx * 0.82f, arcY - cry * 0.06f,
+                                        ex - crx * 0.28f, arcY + cry * 0.20f,
+                                        ex + crx * 0.28f, arcY + cry * 0.20f,
+                                        ex + crx * 0.82f, arcY - cry * 0.06f);
                                 }
                             }
                         }
@@ -1820,6 +2233,109 @@ namespace EyeDock
                 finally
                 {
                     g.Restore(eyeState);
+                }
+            }
+        }
+
+        private static void DrawLaughCheeksAndMouth(Graphics g, RectangleF dst, HeadEyeSpec spec, float laughBlend, float giggleWave)
+        {
+            float sx = dst.Width / 160f;
+            float sy = dst.Height / 160f;
+
+            // 1. Soft warm rosy giggle blush under both eyes!
+            float[] exs = new float[] { spec.LX, spec.RX };
+            float[] eys = new float[] { spec.LY, spec.RY };
+            for (int i = 0; i < 2; i++)
+            {
+                float bx = dst.X + exs[i] * sx + (i == 0 ? -spec.ERX * 0.25f : spec.ERX * 0.25f) * sx;
+                float by = dst.Y + (eys[i] + spec.ERY * 1.38f) * sy;
+                float brx = Math.Max(3f, spec.ERX * 0.95f * sx);
+                float bry = Math.Max(2f, spec.ERY * 0.56f * sy);
+                using (GraphicsPath bp = new GraphicsPath())
+                {
+                    bp.AddEllipse(bx - brx, by - bry, brx * 2f, bry * 2f);
+                    using (PathGradientBrush bBr = new PathGradientBrush(bp))
+                    {
+                        bBr.CenterColor = Color.FromArgb((int)(115 * laughBlend), 255, 92, 128);
+                        bBr.SurroundColors = new Color[] { Color.FromArgb(0, 255, 92, 128) };
+                        g.FillPath(bBr, bp);
+                    }
+                }
+            }
+
+            // 2. Animated Open Laughing Mouth for Custom Human Faces (when MouthW > 2)!
+            if (spec.MouthW > 2f)
+            {
+                float mx = dst.X + spec.MouthX * sx;
+                float my = dst.Y + spec.MouthY * sy;
+                float mw = spec.MouthW * sx * (0.92f + 0.14f * giggleWave);
+                float mh = Math.Max(3.5f, mw * (0.36f + 0.28f * giggleWave) * laughBlend);
+
+                using (GraphicsPath mp = new GraphicsPath())
+                {
+                    mp.AddBezier(
+                        mx - mw * 0.50f, my - mh * 0.15f,
+                        mx - mw * 0.20f, my - mh * 0.30f,
+                        mx + mw * 0.20f, my - mh * 0.30f,
+                        mx + mw * 0.50f, my - mh * 0.15f);
+                    mp.AddBezier(
+                        mx + mw * 0.50f, my - mh * 0.15f,
+                        mx + mw * 0.42f, my + mh * 0.95f,
+                        mx - mw * 0.42f, my + mh * 0.95f,
+                        mx - mw * 0.50f, my - mh * 0.15f);
+                    mp.CloseFigure();
+
+                    int alpha = (int)(235 * Math.Min(1f, laughBlend * 1.3f));
+                    using (SolidBrush darkMouth = new SolidBrush(Color.FromArgb(alpha, 96, 22, 34)))
+                    using (SolidBrush tongue = new SolidBrush(Color.FromArgb(alpha, 232, 92, 114)))
+                    using (SolidBrush teeth = new SolidBrush(Color.FromArgb(alpha, 252, 250, 248)))
+                    using (Pen rim = new Pen(Color.FromArgb(alpha, 155, 58, 68), Math.Max(1.0f, sx * 1.4f)))
+                    {
+                        g.FillPath(darkMouth, mp);
+                        GraphicsState ms = g.Save();
+                        try
+                        {
+                            g.SetClip(mp, CombineMode.Intersect);
+                            g.FillEllipse(tongue, mx - mw * 0.32f, my + mh * 0.26f, mw * 0.64f, mh * 0.72f);
+                            g.FillRectangle(teeth, mx - mw * 0.46f, my - mh * 0.34f, mw * 0.92f, mh * 0.34f);
+                        }
+                        finally { g.Restore(ms); }
+                        g.DrawPath(rim, mp);
+                    }
+                }
+            }
+        }
+
+        private static void DrawLaughBubbles(Graphics g, float centerX, float topY, float spreadX, float unit, float phase, float laughBlend, float intensity)
+        {
+            string[] tokens = L10n.IsEn
+                ? new string[] { "Ha!", "Haha!", "★" }
+                : new string[] { "ههه", "هاها", "✦" };
+            int count = intensity > 1.15f ? 3 : 2;
+            float[] sideMult = new float[] { 0.85f, -0.95f, 0.25f };
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                if (!L10n.IsEn) sf.FormatFlags = StringFormatFlags.DirectionRightToLeft;
+                for (int i = 0; i < count; i++)
+                {
+                    float cyc = (float)((phase * 0.62 + i * 0.34) % 1.0);
+                    float alphaF = (float)Math.Sin(cyc * Math.PI) * laughBlend;
+                    int a = (int)Math.Max(0, Math.Min(255, alphaF * 248));
+                    if (a < 14) continue;
+
+                    float bx = centerX + sideMult[i] * spreadX + (float)Math.Sin(cyc * Math.PI * 2.0 + i) * 3.0f * unit;
+                    float by = topY - cyc * 14f * unit;
+                    float fs = Math.Max(6.0f, (7.4f + (i == 1 ? 1.0f : 0f)) * unit);
+
+                    using (Font f = new Font("Segoe UI", fs, FontStyle.Bold))
+                    using (SolidBrush sh = new SolidBrush(Color.FromArgb((int)(a * 0.65), 14, 18, 32)))
+                    using (SolidBrush br = new SolidBrush(Color.FromArgb(a, 255, 224, 92)))
+                    {
+                        g.DrawString(tokens[i], f, sh, bx + 1f, by + 1f, sf);
+                        g.DrawString(tokens[i], f, br, bx, by, sf);
+                    }
                 }
             }
         }
@@ -1893,6 +2409,999 @@ namespace EyeDock
                     g.DrawString(letters[i], f, br, zx, zy);
                 }
             }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Native Zero-Dependency Human Face Photo Cutout & Skin-Tone Processor
+    // -----------------------------------------------------------------------
+
+    public static class FaceImageProcessor
+    {
+        public const int ModeKeepTransparent = 0;
+        public const int ModeAutoRemoveBg = 1;
+        public const int ModeSoftOval = 2;
+
+        public static bool HasTransparentEdges(Bitmap src)
+        {
+            if (src == null || src.Width < 4 || src.Height < 4) return false;
+            int w = src.Width;
+            int h = src.Height;
+            int stepX = Math.Max(1, w / 32);
+            int stepY = Math.Max(1, h / 32);
+            int total = 0;
+            int transp = 0;
+            for (int x = 0; x < w; x += stepX)
+            {
+                if (src.GetPixel(x, 0).A < 235) transp++;
+                if (src.GetPixel(x, h - 1).A < 235) transp++;
+                total += 2;
+            }
+            for (int y = 0; y < h; y += stepY)
+            {
+                if (src.GetPixel(0, y).A < 235) transp++;
+                if (src.GetPixel(w - 1, y).A < 235) transp++;
+                total += 2;
+            }
+            return total > 0 && ((double)transp / total) >= 0.16;
+        }
+
+        public static Bitmap ProcessFaceBitmap(Bitmap raw, int mode, int bgTolerance)
+        {
+            if (raw == null) return null;
+
+            // 1. Scale working copy to <= 420px for fast, high-quality cutout processing
+            int maxDim = 420;
+            int rw = raw.Width;
+            int rh = raw.Height;
+            double scale = 1.0;
+            if (rw > maxDim || rh > maxDim) scale = (double)maxDim / Math.Max(rw, rh);
+            int ww = Math.Max(24, (int)Math.Round(rw * scale));
+            int wh = Math.Max(24, (int)Math.Round(rh * scale));
+
+            Bitmap work = new Bitmap(ww, wh, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(work))
+            {
+                g.Clear(Color.Transparent);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.SmoothingMode = SmoothingMode.HighQuality;
+                g.DrawImage(raw, 0, 0, ww, wh);
+            }
+
+            try
+            {
+                if (mode == ModeAutoRemoveBg)
+                {
+                    RemoveBackgroundFloodFill(work, Math.Max(12, Math.Min(110, bgTolerance)));
+                }
+                else if (mode == ModeSoftOval)
+                {
+                    Bitmap oval = ApplySoftOvalPortrait(work);
+                    work.Dispose();
+                    work = oval;
+                }
+
+                return TrimAndCenterToSquare(work, 200, 12);
+            }
+            finally
+            {
+                if (work != null) work.Dispose();
+            }
+        }
+
+        private static void RemoveBackgroundFloodFill(Bitmap bmp, int tol)
+        {
+            int w = bmp.Width;
+            int h = bmp.Height;
+            Rectangle rect = new Rectangle(0, 0, w, h);
+            BitmapData bd = bmp.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            byte[] px = new byte[Math.Abs(bd.Stride) * h];
+            Marshal.Copy(bd.Scan0, px, 0, px.Length);
+            int stride = bd.Stride;
+
+            // Sample top & upper-side border pixels to estimate backdrop color cleanly (ignoring shoulders at bottom)
+            long sumR = 0, sumG = 0, sumB = 0;
+            int cnt = 0;
+            int sideMaxY = Math.Max(2, (int)(h * 0.62));
+            for (int x = 0; x < w; x += Math.Max(1, w / 40))
+            {
+                int idx = x * 4;
+                if (px[idx + 3] > 200) { sumB += px[idx]; sumG += px[idx + 1]; sumR += px[idx + 2]; cnt++; }
+            }
+            for (int y = 0; y < sideMaxY; y += Math.Max(1, sideMaxY / 28))
+            {
+                int iL = y * stride;
+                if (px[iL + 3] > 200) { sumB += px[iL]; sumG += px[iL + 1]; sumR += px[iL + 2]; cnt++; }
+                int iR = y * stride + (w - 1) * 4;
+                if (px[iR + 3] > 200) { sumB += px[iR]; sumG += px[iR + 1]; sumR += px[iR + 2]; cnt++; }
+            }
+            if (cnt == 0)
+            {
+                bmp.UnlockBits(bd);
+                return;
+            }
+            int bgR = (int)(sumR / cnt);
+            int bgG = (int)(sumG / cnt);
+            int bgB = (int)(sumB / cnt);
+
+            bool[] visited = new bool[w * h];
+            bool[] isBg = new bool[w * h];
+            Queue<int> q = new Queue<int>();
+            double tolSq = (double)tol * tol * 3.0;
+            double softSq = tolSq * 1.48;
+            double stepSq = (double)tol * tol * 0.52;
+
+            Action<int, int> trySeed = delegate(int sx, int sy)
+            {
+                int p = sy * w + sx;
+                if (visited[p]) return;
+                int off = sy * stride + sx * 4;
+                if (px[off + 3] < 40)
+                {
+                    visited[p] = true; isBg[p] = true; q.Enqueue(p);
+                    return;
+                }
+                int db = px[off] - bgB;
+                int dg = px[off + 1] - bgG;
+                int dr = px[off + 2] - bgR;
+                if ((double)(dr * dr + dg * dg + db * db) <= softSq)
+                {
+                    visited[p] = true; isBg[p] = true; q.Enqueue(p);
+                }
+            };
+
+            for (int x = 0; x < w; x++) { trySeed(x, 0); trySeed(x, h - 1); }
+            for (int y = 0; y < h; y++) { trySeed(0, y); trySeed(w - 1, y); }
+
+            int[] dx = new int[] { -1, 1, 0, 0 };
+            int[] dy = new int[] { 0, 0, -1, 1 };
+
+            while (q.Count > 0)
+            {
+                int cur = q.Dequeue();
+                int cx = cur % w;
+                int cy = cur / w;
+                int cOff = cy * stride + cx * 4;
+                int cB = px[cOff], cG = px[cOff + 1], cR = px[cOff + 2];
+
+                for (int d = 0; d < 4; d++)
+                {
+                    int nx = cx + dx[d];
+                    int ny = cy + dy[d];
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                    int np = ny * w + nx;
+                    if (visited[np]) continue;
+                    int nOff = ny * stride + nx * 4;
+                    if (px[nOff + 3] < 35)
+                    {
+                        visited[np] = true; isBg[np] = true; q.Enqueue(np);
+                        continue;
+                    }
+                    int db = px[nOff] - bgB;
+                    int dg = px[nOff + 1] - bgG;
+                    int dr = px[nOff + 2] - bgR;
+                    double dBg = (double)(dr * dr + dg * dg + db * db);
+                    if (dBg <= tolSq)
+                    {
+                        visited[np] = true; isBg[np] = true; q.Enqueue(np);
+                    }
+                    else if (dBg <= softSq)
+                    {
+                        int lb = px[nOff] - cB;
+                        int lg = px[nOff + 1] - cG;
+                        int lr = px[nOff + 2] - cR;
+                        if ((double)(lr * lr + lg * lg + lb * lb) <= stepSq)
+                        {
+                            visited[np] = true; isBg[np] = true; q.Enqueue(np);
+                        }
+                    }
+                }
+            }
+
+            // Apply transparent alpha + 2px smooth anti-aliased edge feathering!
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int p = y * w + x;
+                    int off = y * stride + x * 4;
+                    if (isBg[p])
+                    {
+                        px[off + 3] = 0;
+                    }
+                    else
+                    {
+                        int bgNeighbors = 0;
+                        if (x > 0 && isBg[p - 1]) bgNeighbors++;
+                        if (x < w - 1 && isBg[p + 1]) bgNeighbors++;
+                        if (y > 0 && isBg[p - w]) bgNeighbors++;
+                        if (y < h - 1 && isBg[p + w]) bgNeighbors++;
+                        if (bgNeighbors > 0)
+                        {
+                            float keep = bgNeighbors >= 3 ? 0.25f : (bgNeighbors == 2 ? 0.52f : 0.78f);
+                            px[off + 3] = (byte)(px[off + 3] * keep);
+                        }
+                    }
+                }
+            }
+
+            Marshal.Copy(px, 0, bd.Scan0, px.Length);
+            bmp.UnlockBits(bd);
+        }
+
+        private static Bitmap ApplySoftOvalPortrait(Bitmap src)
+        {
+            int side = Math.Min(src.Width, src.Height);
+            int cropX = (src.Width - side) / 2;
+            int cropY = (int)((src.Height - side) * 0.24);
+            Bitmap sq = new Bitmap(side, side, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(sq))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(src, new Rectangle(0, 0, side, side), new Rectangle(cropX, cropY, side, side), GraphicsUnit.Pixel);
+            }
+
+            Rectangle rect = new Rectangle(0, 0, side, side);
+            BitmapData bd = sq.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            byte[] px = new byte[Math.Abs(bd.Stride) * side];
+            Marshal.Copy(bd.Scan0, px, 0, px.Length);
+            int stride = bd.Stride;
+
+            double cx = side * 0.50;
+            double cy = side * 0.49;
+            double rx = side * 0.41;
+            double ry = side * 0.47;
+
+            for (int y = 0; y < side; y++)
+            {
+                double ny = (y - cy) / ry;
+                for (int x = 0; x < side; x++)
+                {
+                    double nx = (x - cx) / rx;
+                    double d = Math.Sqrt(nx * nx + ny * ny);
+                    int off = y * stride + x * 4;
+                    if (d >= 1.0)
+                    {
+                        px[off + 3] = 0;
+                    }
+                    else if (d > 0.85)
+                    {
+                        double t = (1.0 - d) / 0.15;
+                        double smooth = t * t * (3.0 - 2.0 * t);
+                        px[off + 3] = (byte)(px[off + 3] * smooth);
+                    }
+                }
+            }
+
+            Marshal.Copy(px, 0, bd.Scan0, px.Length);
+            sq.UnlockBits(bd);
+            return sq;
+        }
+
+        private static Bitmap TrimAndCenterToSquare(Bitmap src, int outSize, int pad)
+        {
+            int w = src.Width;
+            int h = src.Height;
+            Rectangle rect = new Rectangle(0, 0, w, h);
+            BitmapData bd = src.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            byte[] px = new byte[Math.Abs(bd.Stride) * h];
+            Marshal.Copy(bd.Scan0, px, 0, px.Length);
+            int stride = bd.Stride;
+            src.UnlockBits(bd);
+
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < w; x++)
+                {
+                    if (px[row + x * 4 + 3] > 24)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+
+            if (maxX < minX || maxY < minY)
+            {
+                minX = 0; minY = 0; maxX = w - 1; maxY = h - 1;
+            }
+
+            int cw = maxX - minX + 1;
+            int ch = maxY - minY + 1;
+            int avail = outSize - pad * 2;
+            double scale = Math.Min((double)avail / cw, (double)avail / ch);
+            int dw = Math.Max(4, (int)Math.Round(cw * scale));
+            int dh = Math.Max(4, (int)Math.Round(ch * scale));
+            int dx = (outSize - dw) / 2;
+            int dy = (outSize - dh) / 2;
+
+            Bitmap dest = new Bitmap(outSize, outSize, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(dest))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.HighQuality;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(src, new Rectangle(dx, dy, dw, dh), new Rectangle(minX, minY, cw, ch), GraphicsUnit.Pixel);
+            }
+            return dest;
+        }
+
+        public static Color SampleEyelidSkinColor(Bitmap face200, float lx, float ly, float rx, float ry, float ery)
+        {
+            if (face200 == null) return Color.FromArgb(214, 168, 138);
+            int w = face200.Width;
+            int h = face200.Height;
+            long sr = 0, sg = 0, sb = 0;
+            int cnt = 0;
+            float[] xs = new float[] { lx, rx };
+            float[] ys = new float[] { ly - ery * 1.15f, ry - ery * 1.15f };
+            for (int e = 0; e < 2; e++)
+            {
+                int cx = (int)Math.Round(xs[e] * w / 160.0);
+                int cy = (int)Math.Round(ys[e] * h / 160.0);
+                for (int dy = -3; dy <= 3; dy++)
+                {
+                    for (int dx = -4; dx <= 4; dx++)
+                    {
+                        int px = cx + dx;
+                        int py = cy + dy;
+                        if (px < 0 || px >= w || py < 0 || py >= h) continue;
+                        Color c = face200.GetPixel(px, py);
+                        if (c.A > 200)
+                        {
+                            sr += c.R; sg += c.G; sb += c.B; cnt++;
+                        }
+                    }
+                }
+            }
+            if (cnt == 0) return Color.FromArgb(214, 168, 138);
+            return Color.FromArgb(255, (int)(sr / cnt), (int)(sg / cnt), (int)(sb / cnt));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Interactive Custom Human Face Calibration & Live Test Dialog (AR/EN)
+    // -----------------------------------------------------------------------
+
+    public class FaceEditorDialog : Form
+    {
+        private static readonly Color DlgBg = Color.FromArgb(20, 22, 30);
+        private static readonly Color DlgCard = Color.FromArgb(28, 30, 42);
+        private static readonly Color DlgBorder = Color.FromArgb(62, 66, 86);
+        private static readonly Color DlgText = Color.FromArgb(246, 248, 252);
+        private static readonly Color DlgMuted = Color.FromArgb(156, 162, 180);
+        private static readonly Color DlgAccent = Color.FromArgb(10, 132, 255);
+        private static readonly Color DlgSuccess = Color.FromArgb(48, 209, 88);
+        private static readonly Color DlgGold = Color.FromArgb(245, 158, 11);
+
+        private Bitmap _rawBitmap;
+        private Bitmap _processedBitmap;
+        private CustomFaceProfile _profile;
+        private int _cutoutMode = FaceImageProcessor.ModeKeepTransparent;
+        private int _bgTolerance = 44;
+        private bool _userPickedLidColor;
+
+        private SmoothPanel _canvas;
+        private TextBox _nameBox;
+        private Label _photoStatusLbl;
+        private Label _tolValLbl;
+        private Label _erxValLbl;
+        private Label _eryValLbl;
+        private Label _mouthValLbl;
+        private SmoothPanel _lidSwatch;
+        private PillButton _modeKeepBtn;
+        private PillButton _modeAutoBtn;
+        private PillButton _modeOvalBtn;
+        private PillButton _saveBtn;
+
+        private int _dragTarget; // 0=none, 1=LeftEye, 2=RightEye, 3=Mouth
+        private int _testMode;   // 0=Calibrate, 1=Blink, 2=Sleep, 3=Shake, 4=Laugh
+        private float _testPhase;
+        private long _testStartTicks;
+        private float _previewLookX;
+        private float _previewLookY;
+        private System.Windows.Forms.Timer _animTimer;
+
+        public CustomFaceProfile ResultProfile { get; private set; }
+        public Bitmap ResultBitmap { get; private set; }
+
+        public FaceEditorDialog(CustomFaceProfile existingProfile, Bitmap existingBitmap)
+        {
+            Text = L10n.T("👤 استوديو إضافة وتخصيص وجه بشري — EyeDock", "👤 Human Face Creator & Calibrator — EyeDock");
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            TopMost = true;
+            BackColor = DlgBg;
+            ForeColor = DlgText;
+            RightToLeft = L10n.Rtl;
+            ClientSize = new Size(556, 444);
+            Font = new Font("Segoe UI", 8.8f);
+
+            if (existingProfile != null)
+            {
+                _profile = existingProfile.Clone();
+                _userPickedLidColor = true;
+            }
+            else
+            {
+                _profile = new CustomFaceProfile();
+                _profile.Id = "face_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                _profile.Name = L10n.T("وجهي", "My Face");
+            }
+
+            if (existingBitmap != null)
+            {
+                _rawBitmap = new Bitmap(existingBitmap);
+                _processedBitmap = new Bitmap(existingBitmap);
+                _cutoutMode = FaceImageProcessor.ModeKeepTransparent;
+            }
+
+            BuildDialogUi();
+
+            _animTimer = new System.Windows.Forms.Timer();
+            _animTimer.Interval = 20;
+            _animTimer.Tick += OnPreviewAnimTick;
+            _animTimer.Start();
+        }
+
+        private void BuildDialogUi()
+        {
+            // Left: 264x264 Interactive Calibration & Live Preview Canvas
+            _canvas = new SmoothPanel();
+            _canvas.Location = new Point(14, 14);
+            _canvas.Size = new Size(264, 264);
+            _canvas.BackColor = Color.FromArgb(14, 16, 24);
+            _canvas.Cursor = Cursors.Cross;
+            _canvas.Paint += OnCanvasPaint;
+            _canvas.MouseDown += OnCanvasMouseDown;
+            _canvas.MouseMove += OnCanvasMouseMove;
+            _canvas.MouseUp += delegate { _dragTarget = 0; };
+            Controls.Add(_canvas);
+
+            // Live Animation Test Buttons right below canvas
+            FlowLayoutPanel testRow = new FlowLayoutPanel();
+            testRow.Location = new Point(14, 286);
+            testRow.Size = new Size(264, 34);
+            testRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
+            testRow.WrapContents = false;
+            testRow.BackColor = Color.Transparent;
+
+            AddTestBtn(testRow, L10n.T("👁 رمش", "👁 Blink"), 1, DlgAccent);
+            AddTestBtn(testRow, L10n.T("💤 نوم", "💤 Sleep"), 2, Color.FromArgb(148, 163, 255));
+            AddTestBtn(testRow, L10n.T("↔ هز", "↔ Shake"), 3, DlgGold);
+            AddTestBtn(testRow, L10n.T("😂 ضحك", "😂 Laugh"), 4, DlgSuccess);
+            Controls.Add(testRow);
+
+            Label legend = new Label();
+            legend.Location = new Point(14, 324);
+            legend.Size = new Size(264, 54);
+            legend.Font = new Font("Segoe UI", 8.0f, FontStyle.Regular);
+            legend.ForeColor = DlgMuted;
+            legend.RightToLeft = L10n.Rtl;
+            legend.Text = L10n.T(
+                "🟢 العين اليسرى   🔵 العين اليمنى   🔴 الفم\r\nاسحب الدوائر فوق صورتك لضبط مكان العيون والفم بدقة، ثم جرّب الرمش والنوم والضحك!",
+                "🟢 Left Eye   🔵 Right Eye   🔴 Mouth\r\nDrag the dots onto your eyes & mouth, then test Blink, Sleep, Shake & Laugh live!");
+            Controls.Add(legend);
+
+            Label tipLbl = new Label();
+            tipLbl.Location = new Point(14, 382);
+            tipLbl.Size = new Size(264, 48);
+            tipLbl.Font = new Font("Segoe UI", 7.8f, FontStyle.Italic);
+            tipLbl.ForeColor = Color.FromArgb(120, 210, 240);
+            tipLbl.RightToLeft = L10n.Rtl;
+            tipLbl.Text = L10n.T(
+                "💡 يقبل صوراً مقصوصة الحواف جاهزة (PNG شفاف) أو أي صورة عادية مع قص تلقائي أو بيضاوي ناعم!",
+                "💡 Accepts ready transparent PNG cutouts OR normal photos with Auto BG Removal or Soft Oval!");
+            Controls.Add(tipLbl);
+
+            // Right Controls Column (x=292..542)
+            int rx = 292;
+            int rw = 248;
+
+            PillButton pickBtn = new PillButton();
+            pickBtn.Location = new Point(rx, 14);
+            pickBtn.Size = new Size(rw, 32);
+            pickBtn.Text = L10n.T("📂 اختيار صورة وجهك (PNG / JPG)...", "📂 Choose Your Photo (PNG / JPG)...");
+            pickBtn.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+            pickBtn.FillColor = Color.FromArgb(20, 56, 98);
+            pickBtn.BorderColor = DlgAccent;
+            pickBtn.TextColor = Color.White;
+            pickBtn.Click += OnChoosePhotoClick;
+            Controls.Add(pickBtn);
+
+            _photoStatusLbl = new Label();
+            _photoStatusLbl.Location = new Point(rx, 50);
+            _photoStatusLbl.Size = new Size(rw, 20);
+            _photoStatusLbl.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            _photoStatusLbl.ForeColor = _processedBitmap != null ? DlgSuccess : DlgGold;
+            _photoStatusLbl.RightToLeft = L10n.Rtl;
+            _photoStatusLbl.Text = _processedBitmap != null
+                ? L10n.T("✓ الصورة جاهزة — اسحب النقاط للمعايرة", "✓ Photo loaded — drag dots to calibrate")
+                : L10n.T("اختر صورة أولاً لتبدأ المعايرة الحية", "Choose a photo first to start live calibration");
+            Controls.Add(_photoStatusLbl);
+
+            // Name Field
+            Label nameLbl = new Label();
+            nameLbl.Location = new Point(rx, 76);
+            nameLbl.Size = new Size(rw, 18);
+            nameLbl.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
+            nameLbl.ForeColor = DlgMuted;
+            nameLbl.Text = L10n.T("الاسم:", "Display Name:");
+            Controls.Add(nameLbl);
+
+            _nameBox = new TextBox();
+            _nameBox.Location = new Point(rx, 96);
+            _nameBox.Size = new Size(rw, 24);
+            _nameBox.BackColor = DlgCard;
+            _nameBox.ForeColor = DlgText;
+            _nameBox.BorderStyle = BorderStyle.FixedSingle;
+            _nameBox.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
+            _nameBox.Text = _profile.Name ?? L10n.T("وجهي", "My Face");
+            Controls.Add(_nameBox);
+
+            // Cutout Mode Row
+            Label cutLbl = new Label();
+            cutLbl.Location = new Point(rx, 126);
+            cutLbl.Size = new Size(rw, 18);
+            cutLbl.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
+            cutLbl.ForeColor = DlgMuted;
+            cutLbl.Text = L10n.T("✂️ معالجة الحواف والخلفية:", "✂️ Edge & Background Cutout:");
+            Controls.Add(cutLbl);
+
+            _modeKeepBtn = CreateSmallPill(L10n.T("جاهزة", "Keep PNG"), new Point(rx, 148), new Size(78, 26));
+            _modeAutoBtn = CreateSmallPill(L10n.T("قص خلفية", "Auto Cut"), new Point(rx + 84, 148), new Size(80, 26));
+            _modeOvalBtn = CreateSmallPill(L10n.T("بيضاوي", "Soft Oval"), new Point(rx + 170, 148), new Size(78, 26));
+            _modeKeepBtn.Click += delegate { SetCutoutMode(FaceImageProcessor.ModeKeepTransparent); };
+            _modeAutoBtn.Click += delegate { SetCutoutMode(FaceImageProcessor.ModeAutoRemoveBg); };
+            _modeOvalBtn.Click += delegate { SetCutoutMode(FaceImageProcessor.ModeSoftOval); };
+            Controls.Add(_modeKeepBtn);
+            Controls.Add(_modeAutoBtn);
+            Controls.Add(_modeOvalBtn);
+
+            // Tolerance + Eye/Mouth Size steppers
+            _tolValLbl = AddStepperRow(rx, 182, rw, L10n.T("حساسية قص الخلفية:", "Cutout Sensitivity:"),
+                delegate { _bgTolerance = Math.Max(14, _bgTolerance - 6); RefreshCutout(); },
+                delegate { _bgTolerance = Math.Min(104, _bgTolerance + 6); RefreshCutout(); });
+
+            _erxValLbl = AddStepperRow(rx, 214, rw, L10n.T("عرض العين:", "Eye Width:"),
+                delegate { _profile.ERX = Math.Max(5f, _profile.ERX - 0.8f); UpdateStepperLabels(); _canvas.Invalidate(); },
+                delegate { _profile.ERX = Math.Min(26f, _profile.ERX + 0.8f); UpdateStepperLabels(); _canvas.Invalidate(); });
+
+            _eryValLbl = AddStepperRow(rx, 246, rw, L10n.T("ارتفاع العين:", "Eye Height:"),
+                delegate { _profile.ERY = Math.Max(4f, _profile.ERY - 0.8f); UpdateStepperLabels(); _canvas.Invalidate(); },
+                delegate { _profile.ERY = Math.Min(24f, _profile.ERY + 0.8f); UpdateStepperLabels(); _canvas.Invalidate(); });
+
+            _mouthValLbl = AddStepperRow(rx, 278, rw, L10n.T("عرض فم الضحك:", "Laugh Mouth Width:"),
+                delegate { _profile.MouthW = Math.Max(0f, _profile.MouthW - 3f); UpdateStepperLabels(); _canvas.Invalidate(); },
+                delegate { _profile.MouthW = Math.Min(56f, _profile.MouthW + 3f); UpdateStepperLabels(); _canvas.Invalidate(); });
+
+            // Eyelid Skin Tone Row
+            Label skinLbl = new Label();
+            skinLbl.Location = new Point(rx, 314);
+            skinLbl.Size = new Size(rw, 18);
+            skinLbl.Font = new Font("Segoe UI", 8.1f, FontStyle.Bold);
+            skinLbl.ForeColor = DlgMuted;
+            skinLbl.Text = L10n.T("🎨 لون الجفن (للرمش والنوم):", "🎨 Eyelid Skin Color (Blink & Sleep):");
+            Controls.Add(skinLbl);
+
+            _lidSwatch = new SmoothPanel();
+            _lidSwatch.Location = new Point(rx, 336);
+            _lidSwatch.Size = new Size(34, 26);
+            _lidSwatch.BackColor = Color.Transparent;
+            _lidSwatch.Paint += delegate(object s, PaintEventArgs e)
+            {
+                Color c = Color.FromArgb(255, _profile.LidR, _profile.LidG, _profile.LidB);
+                GraphicsHelper.FillAndStrokeRounded(e.Graphics, 1f, 1f, 32f, 24f, 7f, c, Color.White, 1.4f);
+            };
+            Controls.Add(_lidSwatch);
+
+            PillButton autoSkinBtn = CreateSmallPill(L10n.T("تلقائي من البشرة", "Auto Skin"), new Point(rx + 42, 336), new Size(116, 26));
+            autoSkinBtn.Click += delegate
+            {
+                _userPickedLidColor = false;
+                AutoSampleSkinTone();
+                _lidSwatch.Invalidate();
+                _canvas.Invalidate();
+            };
+            Controls.Add(autoSkinBtn);
+
+            PillButton pickSkinBtn = CreateSmallPill(L10n.T("لون...", "Pick..."), new Point(rx + 164, 336), new Size(84, 26));
+            pickSkinBtn.Click += delegate
+            {
+                using (ColorDialog cd = new ColorDialog())
+                {
+                    cd.FullOpen = true;
+                    cd.Color = Color.FromArgb(255, _profile.LidR, _profile.LidG, _profile.LidB);
+                    if (cd.ShowDialog(this) == DialogResult.OK)
+                    {
+                        _userPickedLidColor = true;
+                        _profile.LidR = cd.Color.R;
+                        _profile.LidG = cd.Color.G;
+                        _profile.LidB = cd.Color.B;
+                        _lidSwatch.Invalidate();
+                        _canvas.Invalidate();
+                    }
+                }
+            };
+            Controls.Add(pickSkinBtn);
+
+            // Save & Cancel Buttons
+            _saveBtn = new PillButton();
+            _saveBtn.Location = new Point(rx, 388);
+            _saveBtn.Size = new Size(156, 36);
+            _saveBtn.Text = L10n.T("💾 حفظ واستخدام الوجه", "💾 Save & Use Face");
+            _saveBtn.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+            _saveBtn.FillColor = Color.FromArgb(24, 62, 38);
+            _saveBtn.BorderColor = DlgSuccess;
+            _saveBtn.TextColor = Color.White;
+            _saveBtn.Click += OnSaveClick;
+            Controls.Add(_saveBtn);
+
+            PillButton cancelBtn = new PillButton();
+            cancelBtn.Location = new Point(rx + 164, 388);
+            cancelBtn.Size = new Size(84, 36);
+            cancelBtn.Text = L10n.T("إلغاء", "Cancel");
+            cancelBtn.Font = new Font("Segoe UI", 8.6f, FontStyle.Bold);
+            cancelBtn.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(cancelBtn);
+
+            RefreshCutoutButtons();
+            UpdateStepperLabels();
+        }
+
+        private void AddTestBtn(FlowLayoutPanel row, string text, int mode, Color accent)
+        {
+            PillButton b = new PillButton();
+            b.Text = text;
+            b.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            b.Size = new Size(61, 27);
+            b.Margin = new Padding(2, 2, 2, 2);
+            b.CornerRadius = 9;
+            b.BorderColor = Color.FromArgb(130, accent);
+            b.Click += delegate
+            {
+                if (_processedBitmap == null) return;
+                _testMode = (_testMode == mode && mode == 2) ? 0 : mode;
+                _testStartTicks = DateTime.UtcNow.Ticks;
+                _canvas.Invalidate();
+            };
+            row.Controls.Add(b);
+        }
+
+        private PillButton CreateSmallPill(string text, Point loc, Size sz)
+        {
+            PillButton b = new PillButton();
+            b.Text = text;
+            b.Location = loc;
+            b.Size = sz;
+            b.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
+            b.CornerRadius = 9;
+            return b;
+        }
+
+        private Label AddStepperRow(int x, int y, int w, string title, Action onMinus, Action onPlus)
+        {
+            Label lbl = new Label();
+            lbl.Location = new Point(x, y + 4);
+            lbl.Size = new Size(134, 20);
+            lbl.Font = new Font("Segoe UI", 8.0f, FontStyle.Regular);
+            lbl.ForeColor = DlgMuted;
+            lbl.Text = title;
+            Controls.Add(lbl);
+
+            PillButton minus = CreateSmallPill("−", new Point(x + 138, y), new Size(30, 25));
+            minus.Click += delegate { onMinus(); };
+            Controls.Add(minus);
+
+            Label val = new Label();
+            val.Location = new Point(x + 170, y + 3);
+            val.Size = new Size(44, 20);
+            val.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            val.ForeColor = Color.FromArgb(120, 220, 255);
+            val.TextAlign = ContentAlignment.MiddleCenter;
+            Controls.Add(val);
+
+            PillButton plus = CreateSmallPill("+", new Point(x + 216, y), new Size(30, 25));
+            plus.Click += delegate { onPlus(); };
+            Controls.Add(plus);
+
+            return val;
+        }
+
+        private void UpdateStepperLabels()
+        {
+            if (_tolValLbl != null) _tolValLbl.Text = _bgTolerance.ToString();
+            if (_erxValLbl != null) _erxValLbl.Text = _profile.ERX.ToString("0.0");
+            if (_eryValLbl != null) _eryValLbl.Text = _profile.ERY.ToString("0.0");
+            if (_mouthValLbl != null) _mouthValLbl.Text = _profile.MouthW <= 1f ? L10n.T("إخفاء", "Off") : _profile.MouthW.ToString("0");
+        }
+
+        private void RefreshCutoutButtons()
+        {
+            PillButton[] btns = new PillButton[] { _modeKeepBtn, _modeAutoBtn, _modeOvalBtn };
+            int[] modes = new int[] { FaceImageProcessor.ModeKeepTransparent, FaceImageProcessor.ModeAutoRemoveBg, FaceImageProcessor.ModeSoftOval };
+            for (int i = 0; i < btns.Length; i++)
+            {
+                if (btns[i] == null) continue;
+                bool act = _cutoutMode == modes[i];
+                btns[i].FillColor = act ? Color.FromArgb(24, 54, 90) : Color.FromArgb(34, 34, 44);
+                btns[i].BorderColor = act ? DlgAccent : DlgBorder;
+                btns[i].TextColor = act ? Color.White : DlgMuted;
+                btns[i].Invalidate();
+            }
+        }
+
+        private void SetCutoutMode(int mode)
+        {
+            _cutoutMode = mode;
+            RefreshCutoutButtons();
+            RefreshCutout();
+        }
+
+        private void OnChoosePhotoClick(object sender, EventArgs e)
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = L10n.T("اختر صورة وجهك (PNG مقصوصة الحواف أو JPG/PNG عادية)", "Select your face photo (transparent PNG or normal JPG/PNG)");
+                ofd.Filter = "Images (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All Files (*.*)|*.*";
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+
+                try
+                {
+                    byte[] rawBytes = File.ReadAllBytes(ofd.FileName);
+                    Bitmap loaded;
+                    using (MemoryStream ms = new MemoryStream(rawBytes))
+                    using (Image tmp = Image.FromStream(ms))
+                    {
+                        loaded = new Bitmap(tmp);
+                    }
+
+                    if (_rawBitmap != null) _rawBitmap.Dispose();
+                    _rawBitmap = loaded;
+
+                    bool alreadyCut = FaceImageProcessor.HasTransparentEdges(_rawBitmap);
+                    _cutoutMode = alreadyCut ? FaceImageProcessor.ModeKeepTransparent : FaceImageProcessor.ModeSoftOval;
+                    _photoStatusLbl.ForeColor = DlgSuccess;
+                    _photoStatusLbl.Text = alreadyCut
+                        ? L10n.T("✓ تم اكتشاف صورة مقصوصة الحواف جاهزة!", "✓ Ready transparent cutout detected!")
+                        : L10n.T("📷 صورة عادية — تم تطبيق قص بيضاوي ناعم (يمكن تغييره)", "📷 Standard photo — Soft Oval applied (or try Auto Cut)");
+
+                    string defaultAr = "وجهي";
+                    string defaultEn = "My Face";
+                    if (string.IsNullOrEmpty(_nameBox.Text.Trim()) || _nameBox.Text.Trim() == defaultAr || _nameBox.Text.Trim() == defaultEn)
+                    {
+                        string stem = Path.GetFileNameWithoutExtension(ofd.FileName);
+                        if (!string.IsNullOrEmpty(stem) && stem.Length <= 18) _nameBox.Text = stem;
+                    }
+
+                    _userPickedLidColor = false;
+                    RefreshCutoutButtons();
+                    RefreshCutout();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, L10n.T("تعذر فتح الصورة: ", "Failed to load image: ") + ex.Message, "EyeDock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        private void RefreshCutout()
+        {
+            UpdateStepperLabels();
+            if (_rawBitmap == null) return;
+            Bitmap next = FaceImageProcessor.ProcessFaceBitmap(_rawBitmap, _cutoutMode, _bgTolerance);
+            if (_processedBitmap != null) _processedBitmap.Dispose();
+            _processedBitmap = next;
+            if (!_userPickedLidColor) AutoSampleSkinTone();
+            _lidSwatch.Invalidate();
+            _canvas.Invalidate();
+        }
+
+        private void AutoSampleSkinTone()
+        {
+            if (_processedBitmap == null) return;
+            Color c = FaceImageProcessor.SampleEyelidSkinColor(_processedBitmap, _profile.LX, _profile.LY, _profile.RX, _profile.RY, _profile.ERY);
+            _profile.LidR = c.R;
+            _profile.LidG = c.G;
+            _profile.LidB = c.B;
+        }
+
+        private RectangleF GetSpriteRectInCanvas()
+        {
+            return new RectangleF(22f, 22f, 220f, 220f);
+        }
+
+        private PointF SpecToCanvas(float sx160, float sy160)
+        {
+            RectangleF r = GetSpriteRectInCanvas();
+            return new PointF(r.X + sx160 * r.Width / 160f, r.Y + sy160 * r.Height / 160f);
+        }
+
+        private PointF CanvasToSpec(int cx, int cy)
+        {
+            RectangleF r = GetSpriteRectInCanvas();
+            float sx = Math.Max(14f, Math.Min(146f, (cx - r.X) * 160f / r.Width));
+            float sy = Math.Max(14f, Math.Min(146f, (cy - r.Y) * 160f / r.Height));
+            return new PointF(sx, sy);
+        }
+
+        private void OnCanvasMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || _processedBitmap == null) return;
+            if (_testMode != 0)
+            {
+                _testMode = 0;
+                _canvas.Invalidate();
+            }
+
+            PointF pL = SpecToCanvas(_profile.LX, _profile.LY);
+            PointF pR = SpecToCanvas(_profile.RX, _profile.RY);
+            PointF pM = SpecToCanvas(_profile.MouthX, _profile.MouthY);
+            double dL = Math.Sqrt(Math.Pow(e.X - pL.X, 2) + Math.Pow(e.Y - pL.Y, 2));
+            double dR = Math.Sqrt(Math.Pow(e.X - pR.X, 2) + Math.Pow(e.Y - pR.Y, 2));
+            double dM = Math.Sqrt(Math.Pow(e.X - pM.X, 2) + Math.Pow(e.Y - pM.Y, 2));
+
+            double best = 24.0;
+            _dragTarget = 0;
+            if (dL < best) { best = dL; _dragTarget = 1; }
+            if (dR < best) { best = dR; _dragTarget = 2; }
+            if (dM < best) { best = dM; _dragTarget = 3; }
+        }
+
+        private void OnCanvasMouseMove(object sender, MouseEventArgs e)
+        {
+            float nx = Math.Max(-1f, Math.Min(1f, (e.X - 132f) / 110f));
+            float ny = Math.Max(-1f, Math.Min(1f, (e.Y - 132f) / 110f));
+            _previewLookX = nx;
+            _previewLookY = ny;
+
+            if (_dragTarget == 0 || _processedBitmap == null) return;
+            PointF sp = CanvasToSpec(e.X, e.Y);
+            if (_dragTarget == 1) { _profile.LX = sp.X; _profile.LY = sp.Y; }
+            else if (_dragTarget == 2) { _profile.RX = sp.X; _profile.RY = sp.Y; }
+            else if (_dragTarget == 3) { _profile.MouthX = sp.X; _profile.MouthY = sp.Y; }
+
+            if (!_userPickedLidColor && (_dragTarget == 1 || _dragTarget == 2))
+            {
+                AutoSampleSkinTone();
+                _lidSwatch.Invalidate();
+            }
+            _canvas.Invalidate();
+        }
+
+        private void OnPreviewAnimTick(object sender, EventArgs e)
+        {
+            _testPhase += 0.042f;
+            if (_testMode != 0)
+            {
+                double elapsed = (DateTime.UtcNow.Ticks - _testStartTicks) / 10000000.0;
+                if ((_testMode == 1 && elapsed > 0.55) ||
+                    (_testMode == 3 && elapsed > 0.90) ||
+                    (_testMode == 4 && elapsed > 1.85))
+                {
+                    _testMode = 0;
+                }
+                _canvas.Invalidate();
+            }
+        }
+
+        private void OnCanvasPaint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.HighQuality;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+            // Subtle dark checkerboard to clearly reveal transparent edges
+            using (SolidBrush c1 = new SolidBrush(Color.FromArgb(20, 22, 32)))
+            using (SolidBrush c2 = new SolidBrush(Color.FromArgb(28, 31, 44)))
+            {
+                int cell = 12;
+                for (int y = 0; y < _canvas.Height; y += cell)
+                {
+                    for (int x = 0; x < _canvas.Width; x += cell)
+                    {
+                        g.FillRectangle(((x / cell + y / cell) % 2 == 0) ? c1 : c2, x, y, cell, cell);
+                    }
+                }
+            }
+
+            if (_processedBitmap == null)
+            {
+                TextRenderer.DrawText(g, L10n.T("👤\r\nاضغط «اختيار صورة وجهك»\r\nلبدء المعايرة", "👤\r\nClick 'Choose Your Photo'\r\nto begin"),
+                    new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                    new Rectangle(12, 12, _canvas.Width - 24, _canvas.Height - 24),
+                    DlgMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+            }
+            else if (_testMode != 0)
+            {
+                double elapsed = (DateTime.UtcNow.Ticks - _testStartTicks) / 10000000.0;
+                float blink = _testMode == 1 ? (float)Math.Sin(Math.Min(1.0, elapsed / 0.50) * Math.PI) : 0f;
+                float sleep = _testMode == 2 ? (float)Math.Min(1.0, elapsed / 0.45) : 0f;
+                float shake = _testMode == 3 ? (float)Math.Sin(Math.Min(1.0, elapsed / 0.85) * Math.PI) : 0f;
+                float laugh = _testMode == 4 ? (float)Math.Min(1.0, Math.Sin(Math.Min(1.0, elapsed / 1.80) * Math.PI) * 1.4) : 0f;
+
+                HeadRenderer.DrawHead(
+                    g, new RectangleF(12f, 12f, 240f, 240f),
+                    "custom:" + _profile.Id,
+                    _previewLookX, _previewLookY, blink, _testPhase, sleep,
+                    0f, 0f, 0f, false, 0f, false, false,
+                    true, true, laugh, 1.15f, shake, _processedBitmap, _profile);
+            }
+            else
+            {
+                RectangleF r = GetSpriteRectInCanvas();
+                g.DrawImage(_processedBitmap, r);
+
+                float sx = r.Width / 160f;
+                float sy = r.Height / 160f;
+
+                // Draw draggable Left Eye (Green), Right Eye (Cyan), Mouth (Coral) guides!
+                PointF pL = SpecToCanvas(_profile.LX, _profile.LY);
+                PointF pR = SpecToCanvas(_profile.RX, _profile.RY);
+                PointF pM = SpecToCanvas(_profile.MouthX, _profile.MouthY);
+
+                using (Pen pGreen = new Pen(Color.FromArgb(230, 52, 235, 118), 2.0f))
+                using (Pen pCyan = new Pen(Color.FromArgb(230, 48, 206, 255), 2.0f))
+                using (Pen pMouth = new Pen(Color.FromArgb(230, 255, 102, 130), 2.2f))
+                using (SolidBrush bGreen = new SolidBrush(Color.FromArgb(235, 52, 235, 118)))
+                using (SolidBrush bCyan = new SolidBrush(Color.FromArgb(235, 48, 206, 255)))
+                using (SolidBrush bMouth = new SolidBrush(Color.FromArgb(235, 255, 102, 130)))
+                {
+                    float erx = _profile.ERX * sx;
+                    float ery = _profile.ERY * sy;
+                    g.DrawEllipse(pGreen, pL.X - erx, pL.Y - ery, erx * 2f, ery * 2f);
+                    g.FillEllipse(bGreen, pL.X - 4f, pL.Y - 4f, 8f, 8f);
+
+                    g.DrawEllipse(pCyan, pR.X - erx, pR.Y - ery, erx * 2f, ery * 2f);
+                    g.FillEllipse(bCyan, pR.X - 4f, pR.Y - 4f, 8f, 8f);
+
+                    if (_profile.MouthW > 2f)
+                    {
+                        float mw = _profile.MouthW * sx;
+                        g.DrawArc(pMouth, pM.X - mw / 2f, pM.Y - mw * 0.25f, mw, mw * 0.50f, 10f, 160f);
+                    }
+                    g.FillEllipse(bMouth, pM.X - 4.5f, pM.Y - 4.5f, 9f, 9f);
+                }
+            }
+
+            using (Pen borderPen = new Pen(DlgBorder, 1.4f))
+            {
+                g.DrawRectangle(borderPen, 0.5f, 0.5f, _canvas.Width - 1.5f, _canvas.Height - 1.5f);
+            }
+        }
+
+        private void OnSaveClick(object sender, EventArgs e)
+        {
+            if (_processedBitmap == null)
+            {
+                MessageBox.Show(this, L10n.T("الرجاء اختيار صورة أولاً قبل الحفظ.", "Please choose a photo first before saving."), "EyeDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string nm = (_nameBox.Text ?? "").Trim();
+            if (nm.Length == 0) nm = L10n.T("وجهي", "My Face");
+            if (nm.Length > 20) nm = nm.Substring(0, 20);
+            _profile.Name = nm;
+            if (string.IsNullOrEmpty(_profile.FileName)) _profile.FileName = _profile.Id + ".png";
+
+            ResultProfile = _profile.Clone();
+            ResultBitmap = new Bitmap(_processedBitmap);
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (_animTimer != null) { _animTimer.Stop(); _animTimer.Dispose(); }
+            if (_rawBitmap != null) { _rawBitmap.Dispose(); _rawBitmap = null; }
+            if (_processedBitmap != null) { _processedBitmap.Dispose(); _processedBitmap = null; }
+            base.OnFormClosed(e);
         }
     }
 
@@ -5834,6 +7343,7 @@ namespace EyeDock
         private List<IndexedItem> _shelfItems = new List<IndexedItem>();
         private List<ClipboardEntry> _clipboardEntries = new List<ClipboardEntry>();
         private List<NoteEntry> _notes = new List<NoteEntry>();
+        private List<CustomFaceProfile> _customFaces = new List<CustomFaceProfile>();
 
         private readonly List<FileSystemWatcher> _watchers = new List<FileSystemWatcher>();
         private readonly object _watchQueueLock = new object();
@@ -5848,6 +7358,8 @@ namespace EyeDock
         public string ShelfPath { get; private set; }
         public string ClipboardPath { get; private set; }
         public string NotesPath { get; private set; }
+        public string CustomFacesPath { get; private set; }
+        public string CustomFacesDir { get; private set; }
         public const int CurrentIndexVersion = 3;
         public int IndexVersion { get; private set; }
         public long LastScanUtcTicks { get; private set; }
@@ -5863,6 +7375,8 @@ namespace EyeDock
             ShelfPath = Path.Combine(DataDir, "shelf.json");
             ClipboardPath = Path.Combine(DataDir, "clipboard.json");
             NotesPath = Path.Combine(DataDir, "notes.json");
+            CustomFacesPath = Path.Combine(DataDir, "custom_faces.json");
+            CustomFacesDir = Path.Combine(DataDir, "faces");
 
             for (int i = 0; i < 5; i++)
             {
@@ -5872,6 +7386,7 @@ namespace EyeDock
             LoadShelf();
             LoadClipboard();
             LoadNotes();
+            LoadCustomFaces();
         }
 
         public static CategoryMeta GetCategoryMeta(string key)
@@ -6346,6 +7861,170 @@ namespace EyeDock
                 });
             }
             ThreadPool.QueueUserWorkItem(delegate { SaveNotes(); });
+        }
+
+        // -- Custom Human Face Profiles Management --
+
+        private static string StripCustomPrefix(string keyOrId)
+        {
+            if (string.IsNullOrEmpty(keyOrId)) return "";
+            if (keyOrId.StartsWith("custom:", StringComparison.OrdinalIgnoreCase))
+                return keyOrId.Substring(7);
+            return keyOrId;
+        }
+
+        private void LoadCustomFaces()
+        {
+            if (!File.Exists(CustomFacesPath)) return;
+            try
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(CustomFacesPayload));
+                using (FileStream fs = File.OpenRead(CustomFacesPath))
+                {
+                    CustomFacesPayload p = ser.ReadObject(fs) as CustomFacesPayload;
+                    if (p != null && p.Faces != null)
+                    {
+                        lock (_sync)
+                        {
+                            _customFaces.Clear();
+                            for (int i = 0; i < p.Faces.Count; i++)
+                            {
+                                CustomFaceProfile cf = p.Faces[i];
+                                if (cf == null || string.IsNullOrEmpty(cf.Id) || string.IsNullOrEmpty(cf.FileName)) continue;
+                                string imgP = Path.Combine(CustomFacesDir, cf.FileName);
+                                if (File.Exists(imgP)) _customFaces.Add(cf);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void SaveCustomFaces()
+        {
+            try
+            {
+                if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
+                CustomFacesPayload p = new CustomFacesPayload();
+                lock (_sync)
+                {
+                    p.Faces = new List<CustomFaceProfile>(_customFaces);
+                }
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(CustomFacesPayload));
+                string tmp = CustomFacesPath + ".tmp";
+                using (FileStream fs = File.Create(tmp))
+                {
+                    ser.WriteObject(fs, p);
+                }
+                if (File.Exists(CustomFacesPath)) File.Delete(CustomFacesPath);
+                File.Move(tmp, CustomFacesPath);
+            }
+            catch { }
+        }
+
+        public List<CustomFaceProfile> GetCustomFaces()
+        {
+            lock (_sync)
+            {
+                List<CustomFaceProfile> list = new List<CustomFaceProfile>(_customFaces.Count);
+                for (int i = 0; i < _customFaces.Count; i++) list.Add(_customFaces[i].Clone());
+                return list;
+            }
+        }
+
+        public CustomFaceProfile GetCustomFaceById(string keyOrId)
+        {
+            string id = StripCustomPrefix(keyOrId);
+            if (id.Length == 0) return null;
+            lock (_sync)
+            {
+                for (int i = 0; i < _customFaces.Count; i++)
+                {
+                    if (string.Equals(_customFaces[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                        return _customFaces[i].Clone();
+                }
+            }
+            return null;
+        }
+
+        public string GetCustomFaceImagePath(string keyOrId)
+        {
+            CustomFaceProfile cp = GetCustomFaceById(keyOrId);
+            if (cp == null || string.IsNullOrEmpty(cp.FileName)) return null;
+            return Path.Combine(CustomFacesDir, cp.FileName);
+        }
+
+        public CustomFaceProfile UpsertCustomFace(CustomFaceProfile profile, Bitmap processedImage)
+        {
+            if (profile == null) return null;
+            if (string.IsNullOrEmpty(profile.Id)) profile.Id = "face_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            if (string.IsNullOrEmpty(profile.FileName)) profile.FileName = profile.Id + ".png";
+            if (!Directory.Exists(CustomFacesDir)) Directory.CreateDirectory(CustomFacesDir);
+
+            string destPath = Path.Combine(CustomFacesDir, profile.FileName);
+            if (processedImage != null)
+            {
+                string tmpImg = destPath + ".tmp";
+                processedImage.Save(tmpImg, ImageFormat.Png);
+                if (File.Exists(destPath)) File.Delete(destPath);
+                File.Move(tmpImg, destPath);
+            }
+
+            CustomFaceProfile saved = profile.Clone();
+            lock (_sync)
+            {
+                int idx = -1;
+                for (int i = 0; i < _customFaces.Count; i++)
+                {
+                    if (string.Equals(_customFaces[i].Id, saved.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        idx = i;
+                        break;
+                    }
+                }
+                if (idx >= 0) _customFaces[idx] = saved;
+                else _customFaces.Insert(0, saved);
+            }
+            SaveCustomFaces();
+            HeadRenderer.InvalidateCustomSprite("custom:" + saved.Id);
+            return saved.Clone();
+        }
+
+        public bool DeleteCustomFace(string keyOrId)
+        {
+            string id = StripCustomPrefix(keyOrId);
+            if (id.Length == 0) return false;
+            string fileToRemove = null;
+            bool removed = false;
+            lock (_sync)
+            {
+                for (int i = 0; i < _customFaces.Count; i++)
+                {
+                    if (string.Equals(_customFaces[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        fileToRemove = _customFaces[i].FileName;
+                        _customFaces.RemoveAt(i);
+                        removed = true;
+                        break;
+                    }
+                }
+            }
+            if (removed)
+            {
+                SaveCustomFaces();
+                HeadRenderer.InvalidateCustomSprite("custom:" + id);
+                if (!string.IsNullOrEmpty(fileToRemove))
+                {
+                    try
+                    {
+                        string p = Path.Combine(CustomFacesDir, fileToRemove);
+                        if (File.Exists(p)) File.Delete(p);
+                    }
+                    catch { }
+                }
+            }
+            return removed;
         }
 
         private static string ClassifyTextSnippet(string s)
@@ -7597,7 +9276,7 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v7.1 Bilingual Eyes & 34 Interactive 3D Heads Form
+    // Main Living EyeDock v7.2 Bilingual Eyes, 34 Heads & Custom Human Faces Form
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
@@ -7685,7 +9364,17 @@ namespace EyeDock
         private FlowLayoutPanel _studioShapesRow;
         private FlowLayoutPanel _studioColorsRow;
         private FlowLayoutPanel _studioHeadsGrid;
-        private Label _studioHeadInfoLbl;
+        private Panel _studioFacesPanel;
+        private FlowLayoutPanel _studioFacesList;
+        private Label _studioFacesEmptyLbl;
+        private FlowLayoutPanel _studioHeadControlsRow;
+        private PillButton _studioEditFaceBtn;
+        private PillButton _studioDelFaceBtn;
+        private PillButton _studioHeadEyesBtn;
+        private PillButton _studioHeadSleepBtn;
+        private PillButton _studioHeadMotionBtn;
+        private PillButton _studioHeadLaughBtn;
+        private Label _studioTipLabel;
         private Label _studioCpuBadge;
         private SmoothPanel _eyeCareBanner;
         private Label _eyeCareLabel;
@@ -7771,7 +9460,7 @@ namespace EyeDock
         private int _eyeCareBreakRemaining;
         private bool _eyeCareBreakActive;
 
-        // v7.0 Head Animation, 15s Sleep Mode & Snake Tongue State
+        // v7.2 Head Animation, Configurable Sleep, Head-Shake, Double-Click Laugh & Snake Tongue State
         private long _lastActivityTicks = DateTime.UtcNow.Ticks;
         private float _headPhase;
         private float _sleepBlend;
@@ -7779,10 +9468,33 @@ namespace EyeDock
         private float _wakeBounce;
         private long _snakeTongueTicks;
         private float _snakeTongueProg;
+        private long _lastHeadClickTicks;
+        private int _headClickStreak;
+        private long _headLaughTicks;
+        private double _headLaughDuration = 1.75;
+        private float _headLaughBlend;
+        private float _headLaughIntensity = 1.0f;
+        private long _headShakeTicks;
+        private float _headShakeBlend;
+        private bool _forceSleepTest;
+        private long _forceSleepStartTicks;
+        private int _wiggleLastDir;
+        private int _wiggleFlips;
+        private long _wiggleStartTicks;
+
+        private bool IsFacesTab
+        {
+            get { return string.Equals(_eyeSettings.AvatarMode, "faces", StringComparison.OrdinalIgnoreCase); }
+        }
+
+        private bool IsHeadsTab
+        {
+            get { return string.Equals(_eyeSettings.AvatarMode, "heads", StringComparison.OrdinalIgnoreCase); }
+        }
 
         private bool IsHeadMode
         {
-            get { return string.Equals(_eyeSettings.AvatarMode, "heads", StringComparison.OrdinalIgnoreCase); }
+            get { return IsHeadsTab || IsFacesTab; }
         }
 
         private int CurrentEyeW
@@ -7808,27 +9520,327 @@ namespace EyeDock
         private void ResetIdleActivity()
         {
             _lastActivityTicks = DateTime.UtcNow.Ticks;
-            if (_sleepBlend > 0.35f) _wakeBounce = 1.0f;
+            if (_forceSleepTest)
+            {
+                double sinceSleepMs = (DateTime.UtcNow.Ticks - _forceSleepStartTicks) / 10000.0;
+                if (sinceSleepMs > 650.0) _forceSleepTest = false;
+            }
+            if (_sleepBlend > 0.35f && !_forceSleepTest) _wakeBounce = 1.0f;
         }
 
         private void TriggerHeadClickReaction()
         {
+            _forceSleepTest = false;
             ResetIdleActivity();
-            _headClickBounce = 1.0f;
+            if (_headLaughTicks == 0) _headClickBounce = 1.0f;
             if (IsHeadMode && string.Equals(_eyeSettings.HeadShape, "snake", StringComparison.OrdinalIgnoreCase))
             {
                 _snakeTongueTicks = DateTime.UtcNow.Ticks;
             }
         }
 
+        private void TriggerHeadLaugh(int clickStreak)
+        {
+            _forceSleepTest = false;
+            ResetIdleActivity();
+            _headLaughTicks = DateTime.UtcNow.Ticks;
+            _headLaughDuration = clickStreak >= 3 ? 2.35 : 1.75;
+            _headLaughIntensity = clickStreak >= 3 ? 1.35f : 1.0f;
+            if (_tickTimer != null && _tickTimer.Interval != 16) _tickTimer.Interval = 16;
+            RefreshEyeOverlay();
+        }
+
+        private void TriggerHeadShake()
+        {
+            _forceSleepTest = false;
+            ResetIdleActivity();
+            _headShakeTicks = DateTime.UtcNow.Ticks;
+            if (_tickTimer != null && _tickTimer.Interval != 16) _tickTimer.Interval = 16;
+            RefreshEyeOverlay();
+        }
+
+        private void TriggerSleepNow()
+        {
+            _forceSleepTest = true;
+            _forceSleepStartTicks = DateTime.UtcNow.Ticks;
+            _headLaughTicks = 0;
+            _headLaughBlend = 0f;
+            _headShakeTicks = 0;
+            _headShakeBlend = 0f;
+            if (_tickTimer != null && _tickTimer.Interval != 16) _tickTimer.Interval = 16;
+            RefreshEyeOverlay();
+        }
+
+        private void HandleDirectHeadSurfaceClick()
+        {
+            long now = DateTime.UtcNow.Ticks;
+            double sinceLastMs = (now - _lastHeadClickTicks) / 10000.0;
+            if (sinceLastMs <= 520.0) _headClickStreak++;
+            else _headClickStreak = 1;
+            _lastHeadClickTicks = now;
+
+            if (IsHeadMode && _eyeSettings.HeadLaughEnabled && _headClickStreak >= 2)
+            {
+                TriggerHeadLaugh(_headClickStreak);
+            }
+            else
+            {
+                TriggerHeadClickReaction();
+            }
+        }
+
+        private void OpenCustomFaceEditor(CustomFaceProfile editTarget)
+        {
+            _collapseTimer.Stop();
+            Bitmap existingBmp = null;
+            if (editTarget != null)
+            {
+                try
+                {
+                    string imgPath = _store.GetCustomFaceImagePath(editTarget.Id);
+                    if (!string.IsNullOrEmpty(imgPath) && File.Exists(imgPath))
+                    {
+                        byte[] bytes = File.ReadAllBytes(imgPath);
+                        using (MemoryStream ms = new MemoryStream(bytes))
+                        using (Image tmp = Image.FromStream(ms))
+                        {
+                            existingBmp = new Bitmap(tmp);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                using (FaceEditorDialog dlg = new FaceEditorDialog(editTarget, existingBmp))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ResultProfile != null && dlg.ResultBitmap != null)
+                    {
+                        CustomFaceProfile saved = _store.UpsertCustomFace(dlg.ResultProfile, dlg.ResultBitmap);
+                        try { dlg.ResultBitmap.Dispose(); } catch { }
+                        if (saved != null)
+                        {
+                            RebuildStudioHeadsGrid();
+                            RebuildStudioFacesList();
+                            ApplyCustomFace("custom:" + saved.Id);
+                            ShowFlashStatus(string.Format(L10n.T("👤 تم حفظ الوجه «{0}» وتفعيله! ✓", "👤 Face \"{0}\" saved & active! ✓"), saved.Name), ColSuccess);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (existingBmp != null) existingBmp.Dispose();
+            }
+        }
+
+        private void DeleteActiveCustomFace()
+        {
+            if (!HeadRenderer.IsCustomKey(_eyeSettings.HeadShape))
+            {
+                MessageBox.Show(
+                    this,
+                    L10n.T("اختر وجهاً من القائمة أولاً لحذفه.", "Select a face from the list first to delete it."),
+                    "EyeDock",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+            CustomFaceProfile cp = _store.GetCustomFaceById(_eyeSettings.HeadShape);
+            string nm = cp != null ? cp.Name : "";
+            _collapseTimer.Stop();
+            DialogResult res = MessageBox.Show(
+                this,
+                string.Format(L10n.T("هل تريد حذف الوجه الشخصي «{0}» نهائياً؟", "Delete custom face \"{0}\" permanently?"), nm),
+                "EyeDock",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (res != DialogResult.Yes) return;
+
+            _store.DeleteCustomFace(_eyeSettings.HeadShape);
+            List<CustomFaceProfile> rem = _store.GetCustomFaces();
+            RebuildStudioHeadsGrid();
+            RebuildStudioFacesList();
+            if (rem.Count > 0)
+            {
+                ApplyCustomFace("custom:" + rem[0].Id);
+            }
+            else
+            {
+                _eyeSettings.HeadShape = "fox";
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioModeVisibility();
+                RefreshEyeOverlay();
+            }
+            ShowFlashStatus(L10n.T("🗑 تم حذف الوجه الشخصي", "🗑 Custom face deleted"), ColMuted);
+        }
+
+        private void ApplyHeadSleepSeconds(int sec)
+        {
+            _eyeSettings.HeadSleepSeconds = Math.Max(5, Math.Min(300, sec));
+            _eyeSettings.HeadSleepEnabled = true;
+            _eyeSettings.InitializedHeadControlsV72 = true;
+            _store.SaveSettings(_eyeSettings);
+            RefreshStudioHeadControls();
+            RefreshStudioTipLabel();
+        }
+
+        private void RebuildStudioHeadsGrid()
+        {
+            if (_studioHeadsGrid == null) return;
+            _studioHeadsGrid.SuspendLayout();
+            _studioHeadsGrid.Controls.Clear();
+            _studioHeadBtns.Clear();
+
+            Font hBtnFont = new Font("Segoe UI", 7.1f, FontStyle.Bold);
+            for (int hi = 0; hi < HeadRenderer.Heads.Length; hi++)
+            {
+                HeadMeta hm = HeadRenderer.Heads[hi];
+                string hKey = hm.Key;
+                string hLbl = hm.DisplayLabel;
+                PillButton hb = new PillButton();
+                hb.Text = hLbl;
+                hb.Font = hBtnFont;
+                int hbw = Math.Max(54, TextRenderer.MeasureText(hLbl, hBtnFont).Width + 10);
+                hb.Size = new Size(hbw, 22);
+                hb.Margin = new Padding(3, 2, 0, 2);
+                hb.CornerRadius = 8;
+                hb.Tag = hKey;
+                hb.Click += delegate { ApplyHeadShape(hKey); };
+                _studioHeadBtns.Add(hb);
+                _studioHeadsGrid.Controls.Add(hb);
+            }
+            _studioHeadsGrid.ResumeLayout();
+
+            AttachHoverRecursive(_studioHeadsGrid);
+            RefreshStudioHeadSelection();
+        }
+
+        private void RebuildStudioFacesList()
+        {
+            if (_studioFacesList == null) return;
+            _studioFacesList.SuspendLayout();
+            _studioFacesList.Controls.Clear();
+
+            List<CustomFaceProfile> customFaces = _store.GetCustomFaces();
+            Font fBtnFont = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+
+            for (int ci = 0; ci < customFaces.Count; ci++)
+            {
+                CustomFaceProfile cf = customFaces[ci];
+                string cKey = "custom:" + cf.Id;
+                string cLbl = "👤 " + (string.IsNullOrEmpty(cf.Name) ? L10n.T("وجهي", "My Face") : cf.Name);
+                PillButton cb = new PillButton();
+                cb.Text = cLbl;
+                cb.Font = fBtnFont;
+                int cbw = Math.Max(88, TextRenderer.MeasureText(cLbl, fBtnFont).Width + 18);
+                cb.Size = new Size(cbw, 30);
+                cb.Margin = new Padding(4, 3, 0, 3);
+                cb.CornerRadius = 10;
+                cb.Tag = cKey;
+                cb.Click += delegate { ApplyCustomFace(cKey); };
+                _studioFacesList.Controls.Add(cb);
+            }
+            _studioFacesList.ResumeLayout();
+
+            if (_studioFacesEmptyLbl != null)
+            {
+                _studioFacesEmptyLbl.Visible = (customFaces.Count == 0);
+            }
+
+            // Update Faces tab counter
+            for (int mi = 0; mi < _studioModeBtns.Count; mi++)
+            {
+                if (string.Equals(_studioModeBtns[mi].Tag as string, "faces", StringComparison.OrdinalIgnoreCase))
+                {
+                    _studioModeBtns[mi].Text = string.Format(L10n.T("👤 الوجوه ({0})", "👤 Faces ({0})"), customFaces.Count);
+                    _studioModeBtns[mi].Invalidate();
+                }
+            }
+            AttachHoverRecursive(_studioFacesList);
+            RefreshStudioHeadSelection();
+        }
+
+        private void RefreshStudioHeadControls()
+        {
+            bool isCustom = HeadRenderer.IsCustomKey(_eyeSettings.HeadShape);
+            if (_studioEditFaceBtn != null)
+            {
+                _studioEditFaceBtn.Enabled = isCustom;
+                _studioEditFaceBtn.BorderColor = isCustom ? ColCyan : ColBorder;
+                _studioEditFaceBtn.TextColor = isCustom ? Color.White : ColMuted;
+                _studioEditFaceBtn.Invalidate();
+            }
+            if (_studioDelFaceBtn != null)
+            {
+                _studioDelFaceBtn.Enabled = isCustom;
+                _studioDelFaceBtn.BorderColor = isCustom ? Color.FromArgb(180, ColDanger.R, ColDanger.G, ColDanger.B) : ColBorder;
+                _studioDelFaceBtn.TextColor = isCustom ? Color.FromArgb(255, 170, 165) : ColMuted;
+                _studioDelFaceBtn.Invalidate();
+            }
+            if (_studioHeadEyesBtn != null) StyleTogglePill(_studioHeadEyesBtn, _eyeSettings.HeadEyesEnabled, ColAccent);
+            if (_studioHeadSleepBtn != null) StyleTogglePill(_studioHeadSleepBtn, _eyeSettings.HeadSleepEnabled, Color.FromArgb(148, 163, 255));
+            if (_studioHeadMotionBtn != null) StyleTogglePill(_studioHeadMotionBtn, _eyeSettings.HeadMotionEnabled, Color.FromArgb(245, 158, 11));
+            if (_studioHeadLaughBtn != null) StyleTogglePill(_studioHeadLaughBtn, _eyeSettings.HeadLaughEnabled, ColSuccess);
+        }
+
+        private void RefreshStudioTipLabel()
+        {
+            if (_studioTipLabel == null) return;
+            if (IsFacesTab)
+            {
+                string sleepTxt = _eyeSettings.HeadSleepEnabled
+                    ? string.Format(L10n.T("ينام بعد {0}ث", "Sleeps {0}s"), _eyeSettings.HeadSleepSeconds)
+                    : L10n.T("النوم متوقف", "Sleep Off");
+                _studioTipLabel.Text = string.Format(
+                    L10n.T("👤 أضف صورة وجهك ثم اخترها للتعديل أو الحذف  •  نقرتين على الوجه للضحك 😂  •  {0}",
+                           "👤 Add your photo, select to Edit or Delete  •  2+ clicks to laugh 😂  •  {0}"),
+                    sleepTxt);
+                _studioTipLabel.ForeColor = ColCyan;
+            }
+            else if (IsHeadsTab)
+            {
+                HeadMeta hm = HeadRenderer.GetMeta(_eyeSettings.HeadShape);
+                string sleepTxt = _eyeSettings.HeadSleepEnabled
+                    ? string.Format(L10n.T("ينام بعد {0}ث", "Sleeps {0}s"), _eyeSettings.HeadSleepSeconds)
+                    : L10n.T("النوم متوقف", "Sleep Off");
+                _studioTipLabel.Text = string.Format(
+                    L10n.T("✨ {0}: {1}  •  نقرتين للضحك 😂  •  {2}", "✨ {0}: {1}  •  2+ clicks to laugh 😂  •  {2}"),
+                    hm.DisplayLabel, hm.DisplayPattern, sleepTxt);
+                _studioTipLabel.ForeColor = Color.FromArgb(250, 204, 21);
+            }
+            else
+            {
+                _studioTipLabel.Text = L10n.T(
+                    "اختر عيناً أو عينين متناسقتين بالأعلى  •  بدّل اللغة AR/EN فوراً  •  حد CPU (10%–95% أو معطّل)  •  Ctrl + العجلة لحجم العين",
+                    "Pick Single or Paired eyes above  •  Switch AR/EN instantly  •  CPU limit (10%–95% or Off)  •  Ctrl+Wheel to resize");
+                _studioTipLabel.ForeColor = ColMuted;
+            }
+        }
+
         private void ApplyAvatarMode(string mode)
         {
-            string next = string.Equals(mode, "heads", StringComparison.OrdinalIgnoreCase) ? "heads" : "eyes";
+            string next;
+            if (string.Equals(mode, "faces", StringComparison.OrdinalIgnoreCase)) next = "faces";
+            else if (string.Equals(mode, "heads", StringComparison.OrdinalIgnoreCase)) next = "heads";
+            else next = "eyes";
+
             Rectangle oldRect = GetEyeScreenRect();
             int oldCenterX = oldRect.X + oldRect.Width / 2;
 
             _eyeSettings.AvatarMode = next;
             _eyeSettings.InitializedHeadsV70 = true;
+
+            if (next == "faces" && !HeadRenderer.IsCustomKey(_eyeSettings.HeadShape))
+            {
+                List<CustomFaceProfile> cf = _store.GetCustomFaces();
+                if (cf.Count > 0) _eyeSettings.HeadShape = "custom:" + cf[0].Id;
+            }
+            else if (next == "heads" && HeadRenderer.IsCustomKey(_eyeSettings.HeadShape))
+            {
+                _eyeSettings.HeadShape = "fox";
+            }
 
             if (_eyeSettings.HasCustomPos && !(_eyeSettings.CustomX == -1 && _eyeSettings.CustomY == -1))
             {
@@ -7844,10 +9856,23 @@ namespace EyeDock
             RefreshEyeOverlay();
         }
 
+        private void ApplyCustomFace(string customKey)
+        {
+            _eyeSettings.HeadShape = customKey;
+            _eyeSettings.AvatarMode = "faces";
+            _eyeSettings.InitializedHeadsV70 = true;
+            _store.SaveSettings(_eyeSettings);
+            RefreshStudioModeVisibility();
+            RefreshStudioHeadSelection();
+            TriggerHeadClickReaction();
+            UpdateLayoutBounds();
+            RefreshEyeOverlay();
+        }
+
         private void ApplyHeadShape(string headKey)
         {
             _eyeSettings.HeadShape = headKey;
-            if (!IsHeadMode) _eyeSettings.AvatarMode = "heads";
+            _eyeSettings.AvatarMode = HeadRenderer.IsCustomKey(headKey) ? "faces" : "heads";
             _eyeSettings.InitializedHeadsV70 = true;
             _store.SaveSettings(_eyeSettings);
             RefreshStudioModeVisibility();
@@ -7859,26 +9884,35 @@ namespace EyeDock
 
         private void RefreshStudioModeVisibility()
         {
-            bool heads = IsHeadMode;
+            bool faces = IsFacesTab;
+            bool heads = IsHeadsTab;
+            bool eyes = !faces && !heads;
+
             for (int mi = 0; mi < _studioModeBtns.Count; mi++)
             {
                 PillButton b = _studioModeBtns[mi];
-                bool act = string.Equals(b.Tag as string, _eyeSettings.AvatarMode, StringComparison.OrdinalIgnoreCase);
-                b.FillColor = act ? (heads ? Color.FromArgb(52, 40, 18) : Color.FromArgb(24, 48, 82)) : ColPill;
-                b.BorderColor = act ? (heads ? Color.FromArgb(245, 158, 11) : ColAccent) : ColBorder;
+                string tag = (b.Tag as string) ?? "";
+                bool act = string.Equals(tag, _eyeSettings.AvatarMode, StringComparison.OrdinalIgnoreCase);
+                Color activeFill = tag == "faces" ? Color.FromArgb(18, 56, 72) : (tag == "heads" ? Color.FromArgb(52, 40, 18) : Color.FromArgb(24, 48, 82));
+                Color activeBorder = tag == "faces" ? ColCyan : (tag == "heads" ? Color.FromArgb(245, 158, 11) : ColAccent);
+                b.FillColor = act ? activeFill : ColPill;
+                b.BorderColor = act ? activeBorder : ColBorder;
                 b.TextColor = act ? Color.White : ColMuted;
                 b.Invalidate();
             }
-            if (_studioShapesRow != null) _studioShapesRow.Visible = !heads;
-            if (_studioColorsRow != null) _studioColorsRow.Visible = !heads;
+            if (_studioShapesRow != null) _studioShapesRow.Visible = eyes;
+            if (_studioColorsRow != null) _studioColorsRow.Visible = eyes;
             if (_studioHeadsGrid != null) _studioHeadsGrid.Visible = heads;
-            if (_studioHeadInfoLbl != null) _studioHeadInfoLbl.Visible = heads;
+            if (_studioFacesPanel != null) _studioFacesPanel.Visible = faces;
+            if (_studioHeadControlsRow != null) _studioHeadControlsRow.Visible = (heads || faces);
             if (_studioMacroPreview != null)
             {
-                _studioMacroPreview.Size = new Size(144, heads ? 166 : 126);
+                _studioMacroPreview.Size = new Size(144, 128);
                 _studioMacroPreview.Invalidate();
             }
             RefreshStudioHeadSelection();
+            RefreshStudioHeadControls();
+            RefreshStudioTipLabel();
         }
 
         private void RefreshStudioHeadSelection()
@@ -7886,20 +9920,29 @@ namespace EyeDock
             for (int i = 0; i < _studioHeadBtns.Count; i++)
             {
                 PillButton b = _studioHeadBtns[i];
-                bool act = string.Equals(b.Tag as string, _eyeSettings.HeadShape, StringComparison.OrdinalIgnoreCase);
+                string tagKey = b.Tag as string;
+                bool act = string.Equals(tagKey, _eyeSettings.HeadShape, StringComparison.OrdinalIgnoreCase);
                 b.FillColor = act ? Color.FromArgb(58, 42, 16) : ColPill;
                 b.BorderColor = act ? Color.FromArgb(245, 158, 11) : ColBorder;
                 b.TextColor = act ? Color.White : ColMuted;
                 b.Invalidate();
             }
-            if (_studioHeadInfoLbl != null)
+            if (_studioFacesList != null)
             {
-                HeadMeta hm = HeadRenderer.GetMeta(_eyeSettings.HeadShape);
-                _studioHeadInfoLbl.Text = string.Format(
-                    L10n.T("✨ {0}: {1}  •  ينام بعد 15 ثانية خمول (Zzz)",
-                           "✨ {0}: {1}  •  Sleeps after 15s idle (Zzz)"),
-                    hm.DisplayLabel, hm.DisplayPattern);
+                for (int i = 0; i < _studioFacesList.Controls.Count; i++)
+                {
+                    PillButton b = _studioFacesList.Controls[i] as PillButton;
+                    if (b == null) continue;
+                    string tagKey = b.Tag as string;
+                    bool act = string.Equals(tagKey, _eyeSettings.HeadShape, StringComparison.OrdinalIgnoreCase);
+                    b.FillColor = act ? Color.FromArgb(20, 68, 84) : Color.FromArgb(22, 34, 44);
+                    b.BorderColor = act ? ColCyan : Color.FromArgb(80, ColCyan.R, ColCyan.G, ColCyan.B);
+                    b.TextColor = act ? Color.White : Color.FromArgb(195, 240, 255);
+                    b.Invalidate();
+                }
             }
+            RefreshStudioHeadControls();
+            RefreshStudioTipLabel();
         }
 
         private void ApplyEyeCount(int count)
@@ -8047,20 +10090,20 @@ namespace EyeDock
             {
                 if (_monitor.LastPauseWasGame)
                 {
-                    SetTrayText(L10n.T("EyeDock v7.1 (متوقف: وضع اللعب)", "EyeDock v7.1 (Paused: Game Mode)"));
+                    SetTrayText(L10n.T("EyeDock v7.2 (متوقف: وضع اللعب)", "EyeDock v7.2 (Paused: Game Mode)"));
                 }
                 else if (_monitor.LastPauseWasCpu)
                 {
-                    SetTrayText(string.Format(L10n.T("EyeDock v7.1 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v7.1 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
+                    SetTrayText(string.Format(L10n.T("EyeDock v7.2 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v7.2 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
                 }
                 else
                 {
-                    SetTrayText(L10n.T("EyeDock v7.1 (متوقف مؤقتاً)", "EyeDock v7.1 (Paused)"));
+                    SetTrayText(L10n.T("EyeDock v7.2 (متوقف مؤقتاً)", "EyeDock v7.2 (Paused)"));
                 }
             }
             else
             {
-                SetTrayText(string.Format("EyeDock v7.1 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                SetTrayText(string.Format("EyeDock v7.2 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
                 if (!_store.IsScanning && _statusLabel != null)
                 {
                     if (_eyeSettings.CpuGuardEnabled)
@@ -8112,12 +10155,19 @@ namespace EyeDock
             _reopenStudioOnStart = reopenStudio;
             _reopenCategoryOnStart = reopenCategory;
             _store = new FileIndexStore();
+            HeadRenderer.RegisterCustomFaceProvider(
+                delegate(string key) { return _store.GetCustomFaceById(key); },
+                delegate(string key) { return _store.GetCustomFaceImagePath(key); });
             _monitor = new SystemMonitor();
             _eyeSettings = _store.LoadSettings();
+            if (HeadRenderer.IsCustomKey(_eyeSettings.HeadShape) && _store.GetCustomFaceById(_eyeSettings.HeadShape) == null)
+            {
+                _eyeSettings.HeadShape = "fox";
+            }
             L10n.SetLanguage(_eyeSettings.Language);
             SyncMonitorSettings();
 
-            Text = "EyeDock v7.1";
+            Text = "EyeDock v7.2";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -8211,7 +10261,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            SetTrayText(string.Format(L10n.T("EyeDock v7.1 ({0} للبحث السريع)", "EyeDock v7.1 ({0} quick search)"), _activeHotkeyLabel));
+            SetTrayText(string.Format(L10n.T("EyeDock v7.2 ({0} للبحث السريع)", "EyeDock v7.2 ({0} quick search)"), _activeHotkeyLabel));
 
             // Safely reopen Studio or active category AFTER window handle exists (fixes BeginInvoke crash on language switch!)
             if (!_didReopenOnStart && (_reopenStudioOnStart || !string.IsNullOrEmpty(_reopenCategoryOnStart)))
@@ -8564,7 +10614,7 @@ namespace EyeDock
         {
             _eyeMenu = new ContextMenuStrip();
             _eyeMenu.RightToLeft = L10n.Rtl;
-            _eyeMenu.Items.Add(L10n.T("🎨 استوديو تخصيص العين والإعدادات", "🎨 Eye Studio & Settings"), null, delegate { OpenCustomizePanel(); });
+            _eyeMenu.Items.Add(L10n.T("🎨 إعدادات الشكل", "🎨 Appearance Settings"), null, delegate { OpenCustomizePanel(); });
 
             ToolStripMenuItem langSubMenu = new ToolStripMenuItem(L10n.T("🌐 اللغة / Language", "🌐 Language / اللغة"));
             ToolStripMenuItem arLangItem = new ToolStripMenuItem("العربية (Arabic - RTL)");
@@ -8577,13 +10627,19 @@ namespace EyeDock
             langSubMenu.DropDownItems.Add(enLangItem);
             _eyeMenu.Items.Add(langSubMenu);
 
-            ToolStripMenuItem modeSubMenu = new ToolStripMenuItem(L10n.T("🐾 النمط (عيون / رؤوس)", "🐾 Mode (Eyes / Heads)"));
+            ToolStripMenuItem modeSubMenu = new ToolStripMenuItem(L10n.T("🐾 النمط (عيون / رؤوس / وجوه)", "🐾 Mode (Eyes / Heads / Faces)"));
             ToolStripMenuItem eyesModeItem = new ToolStripMenuItem(L10n.T("👁 العيون الحية (22)", "👁 Living Eyes (22)"));
             eyesModeItem.Click += delegate { ApplyAvatarMode("eyes"); };
             ToolStripMenuItem headsModeItem = new ToolStripMenuItem(L10n.T("🐾 الرؤوس التفاعلية (34)", "🐾 Interactive Heads (34)"));
             headsModeItem.Click += delegate { ApplyAvatarMode("heads"); };
+            ToolStripMenuItem facesModeItem = new ToolStripMenuItem(L10n.T("👤 الوجوه الشخصية", "👤 My Faces"));
+            facesModeItem.Click += delegate { ApplyAvatarMode("faces"); };
+            ToolStripMenuItem addFaceMenuItem = new ToolStripMenuItem(L10n.T("➕ إضافة وجه بشري (صورتك)...", "➕ Add Human Face (Photo)..."));
+            addFaceMenuItem.Click += delegate { OpenCustomFaceEditor(null); };
             modeSubMenu.DropDownItems.Add(eyesModeItem);
             modeSubMenu.DropDownItems.Add(headsModeItem);
+            modeSubMenu.DropDownItems.Add(facesModeItem);
+            modeSubMenu.DropDownItems.Add(addFaceMenuItem);
             modeSubMenu.DropDownItems.Add(new ToolStripSeparator());
             for (int hi = 0; hi < HeadRenderer.Heads.Length; hi++)
             {
@@ -8595,6 +10651,64 @@ namespace EyeDock
                 modeSubMenu.DropDownItems.Add(hItem);
             }
             _eyeMenu.Items.Add(modeSubMenu);
+
+            ToolStripMenuItem headCtrlMenu = new ToolStripMenuItem(L10n.T("🎭 تحكم الرأس والوجه", "🎭 Head & Face Controls"));
+            ToolStripMenuItem hcEyesItem = new ToolStripMenuItem(L10n.T("👁 تفعيل العيون الحية والرمش", "👁 Live Eyes & Blinking"));
+            hcEyesItem.Click += delegate
+            {
+                _eyeSettings.HeadEyesEnabled = !_eyeSettings.HeadEyesEnabled;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHeadControls();
+                RefreshEyeOverlay();
+            };
+            ToolStripMenuItem hcSleepItem = new ToolStripMenuItem(L10n.T("💤 تفعيل النوم التلقائي", "💤 Auto Sleep Mode"));
+            hcSleepItem.Click += delegate
+            {
+                _eyeSettings.HeadSleepEnabled = !_eyeSettings.HeadSleepEnabled;
+                if (!_eyeSettings.HeadSleepEnabled) _forceSleepTest = false;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHeadControls();
+                RefreshStudioTipLabel();
+                RefreshEyeOverlay();
+            };
+            ToolStripMenuItem hcSleep15 = new ToolStripMenuItem(L10n.T("⏱ مدة النوم: 15 ثانية", "⏱ Sleep After: 15s"));
+            hcSleep15.Tag = 15;
+            hcSleep15.Click += delegate { ApplyHeadSleepSeconds(15); };
+            ToolStripMenuItem hcSleep30 = new ToolStripMenuItem(L10n.T("⏱ مدة النوم: 30 ثانية", "⏱ Sleep After: 30s"));
+            hcSleep30.Tag = 30;
+            hcSleep30.Click += delegate { ApplyHeadSleepSeconds(30); };
+            ToolStripMenuItem hcSleep60 = new ToolStripMenuItem(L10n.T("⏱ مدة النوم: 60 ثانية", "⏱ Sleep After: 60s"));
+            hcSleep60.Tag = 60;
+            hcSleep60.Click += delegate { ApplyHeadSleepSeconds(60); };
+            ToolStripMenuItem hcMotionItem = new ToolStripMenuItem(L10n.T("↔ تفعيل حركة وهز الرأس", "↔ Head Motion & Shake"));
+            hcMotionItem.Click += delegate
+            {
+                _eyeSettings.HeadMotionEnabled = !_eyeSettings.HeadMotionEnabled;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHeadControls();
+                RefreshEyeOverlay();
+            };
+            ToolStripMenuItem hcLaughItem = new ToolStripMenuItem(L10n.T("😂 الضحك عند النقر مرتين+", "😂 Laugh on 2+ Clicks"));
+            hcLaughItem.Click += delegate
+            {
+                _eyeSettings.HeadLaughEnabled = !_eyeSettings.HeadLaughEnabled;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHeadControls();
+            };
+            headCtrlMenu.DropDownItems.Add(hcEyesItem);
+            headCtrlMenu.DropDownItems.Add(hcSleepItem);
+            headCtrlMenu.DropDownItems.Add(hcSleep15);
+            headCtrlMenu.DropDownItems.Add(hcSleep30);
+            headCtrlMenu.DropDownItems.Add(hcSleep60);
+            headCtrlMenu.DropDownItems.Add(hcMotionItem);
+            headCtrlMenu.DropDownItems.Add(hcLaughItem);
+            headCtrlMenu.DropDownItems.Add(new ToolStripSeparator());
+            headCtrlMenu.DropDownItems.Add(L10n.T("😂 إضحاك الآن!", "😂 Laugh Now!"), null, delegate { if (!IsHeadMode) ApplyAvatarMode("heads"); TriggerHeadLaugh(3); });
+            headCtrlMenu.DropDownItems.Add(L10n.T("↔ هز الرأس الآن!", "↔ Shake Head Now!"), null, delegate { if (!IsHeadMode) ApplyAvatarMode("heads"); TriggerHeadShake(); });
+            headCtrlMenu.DropDownItems.Add(L10n.T("😴 نوم الآن", "😴 Sleep Now"), null, delegate { TriggerSleepNow(); });
+            headCtrlMenu.DropDownItems.Add(new ToolStripSeparator());
+            headCtrlMenu.DropDownItems.Add(L10n.T("👤 إضافة وجه بشري (صورتك)...", "👤 Add Human Face (Photo)..."), null, delegate { OpenCustomFaceEditor(null); });
+            _eyeMenu.Items.Add(headCtrlMenu);
 
             ToolStripMenuItem pairSubMenu = new ToolStripMenuItem(L10n.T("👀 عدد العيون (عين / عينان)", "👀 Eye Count (1 / 2)"));
             ToolStripMenuItem oneEyeItem = new ToolStripMenuItem(L10n.T("👁 عين واحدة", "👁 Single Eye"));
@@ -8636,7 +10750,38 @@ namespace EyeDock
             _eyeMenu.Opening += delegate
             {
                 eyesModeItem.Checked = !IsHeadMode;
-                headsModeItem.Checked = IsHeadMode;
+                headsModeItem.Checked = IsHeadsTab;
+                facesModeItem.Checked = IsFacesTab;
+                hcEyesItem.Checked = _eyeSettings.HeadEyesEnabled;
+                hcSleepItem.Checked = _eyeSettings.HeadSleepEnabled;
+                hcSleep15.Checked = _eyeSettings.HeadSleepEnabled && _eyeSettings.HeadSleepSeconds == 15;
+                hcSleep30.Checked = _eyeSettings.HeadSleepEnabled && _eyeSettings.HeadSleepSeconds == 30;
+                hcSleep60.Checked = _eyeSettings.HeadSleepEnabled && _eyeSettings.HeadSleepSeconds == 60;
+                hcMotionItem.Checked = _eyeSettings.HeadMotionEnabled;
+                hcLaughItem.Checked = _eyeSettings.HeadLaughEnabled;
+
+                // Refresh dynamically inserted custom faces inside modeSubMenu
+                for (int ri = modeSubMenu.DropDownItems.Count - 1; ri >= 0; ri--)
+                {
+                    ToolStripItem ti = modeSubMenu.DropDownItems[ri];
+                    string tk = ti.Tag as string;
+                    if (!string.IsNullOrEmpty(tk) && HeadRenderer.IsCustomKey(tk))
+                    {
+                        modeSubMenu.DropDownItems.RemoveAt(ri);
+                    }
+                }
+                List<CustomFaceProfile> cFaces = _store.GetCustomFaces();
+                int insertAt = 5;
+                for (int ci = 0; ci < cFaces.Count; ci++)
+                {
+                    CustomFaceProfile cf = cFaces[ci];
+                    string ck = "custom:" + cf.Id;
+                    ToolStripMenuItem cmi = new ToolStripMenuItem("👤 " + cf.Name);
+                    cmi.Tag = ck;
+                    cmi.Click += delegate { ApplyCustomFace(ck); };
+                    modeSubMenu.DropDownItems.Insert(insertAt + ci, cmi);
+                }
+
                 for (int mi = 0; mi < modeSubMenu.DropDownItems.Count; mi++)
                 {
                     ToolStripMenuItem hmi = modeSubMenu.DropDownItems[mi] as ToolStripMenuItem;
@@ -8799,7 +10944,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            SetTrayText(L10n.T("EyeDock v7.1 (Alt+Space للبحث السريع)", "EyeDock v7.1 (Alt+Space quick search)"));
+            SetTrayText(L10n.T("EyeDock v7.2 (Alt+Space للبحث السريع)", "EyeDock v7.2 (Alt+Space quick search)"));
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -8886,7 +11031,10 @@ namespace EyeDock
                         g, rect, _eyeSettings.HeadShape,
                         _lookX, _lookY, _blinkAmount, _headPhase, _sleepBlend,
                         _headClickBounce, _wakeBounce, _snakeTongueProg,
-                        _eyeHovered, _eyeHoldProgress, _isDraggingEye, _isDropHovering);
+                        _eyeHovered, _eyeHoldProgress, _isDraggingEye, _isDropHovering,
+                        _eyeSettings.HeadEyesEnabled, _eyeSettings.HeadMotionEnabled,
+                        _headLaughBlend, _headLaughIntensity, _headShakeBlend,
+                        null, null);
                 }
                 else
                 {
@@ -8932,6 +11080,7 @@ namespace EyeDock
                 Point cur = Cursor.Position;
                 Rectangle er = GetEyeScreenRect();
                 _dragGrabOffset = new Point(cur.X - er.X, cur.Y - er.Y);
+                HandleDirectHeadSurfaceClick();
                 RefreshEyeOverlay();
             };
             _eyeOverlay.MouseWheel += delegate(object s, MouseEventArgs me)
@@ -9017,7 +11166,7 @@ namespace EyeDock
             _barPanel.Controls.Add(rescanLbl);
 
             Label styleLbl = new Label();
-            styleLbl.Text = L10n.T("🎨 استوديو العين", "🎨 Eye Studio");
+            styleLbl.Text = L10n.T("🎨 إعدادات الشكل", "🎨 Appearance");
             styleLbl.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             styleLbl.ForeColor = Color.FromArgb(245, 158, 11);
             styleLbl.BackColor = Color.Transparent;
@@ -9039,7 +11188,7 @@ namespace EyeDock
             _barPanel.Controls.Add(langLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = L10n.T("جاهز • EyeDock v7.1 HD", "Ready • EyeDock v7.1 HD");
+            _statusLabel.Text = L10n.T("جاهز • EyeDock v7.2 HD", "Ready • EyeDock v7.2 HD");
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -9826,17 +11975,30 @@ namespace EyeDock
             _customizePanel.Controls.Add(doneBtn);
 
             _studioModeBtns.Clear();
-            Font modeFont = new Font("Segoe UI", 7.9f, FontStyle.Bold);
+            Font modeFont = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            string facesTabLbl = string.Format(L10n.T("👤 الوجوه ({0})", "👤 Faces ({0})"), _store.GetCustomFaces().Count);
             string headsTabLbl = L10n.T("🐾 الرؤوس (34)", "🐾 Heads (34)");
             string eyesTabLbl = L10n.T("👁 العيون (22)", "👁 Eyes (22)");
-            int hTabW = TextRenderer.MeasureText(headsTabLbl, modeFont).Width + 16;
-            int eTabW = TextRenderer.MeasureText(eyesTabLbl, modeFont).Width + 16;
+            int fTabW = TextRenderer.MeasureText(facesTabLbl, modeFont).Width + 14;
+            int hTabW = TextRenderer.MeasureText(headsTabLbl, modeFont).Width + 14;
+            int eTabW = TextRenderer.MeasureText(eyesTabLbl, modeFont).Width + 14;
+
+            PillButton facesTabBtn = new PillButton();
+            facesTabBtn.Text = facesTabLbl;
+            facesTabBtn.Font = modeFont;
+            facesTabBtn.Size = new Size(fTabW, 24);
+            facesTabBtn.Location = new Point(78, 10);
+            facesTabBtn.CornerRadius = 10;
+            facesTabBtn.Tag = "faces";
+            facesTabBtn.Click += delegate { ApplyAvatarMode("faces"); };
+            _studioModeBtns.Add(facesTabBtn);
+            _customizePanel.Controls.Add(facesTabBtn);
 
             PillButton headsTabBtn = new PillButton();
             headsTabBtn.Text = headsTabLbl;
             headsTabBtn.Font = modeFont;
             headsTabBtn.Size = new Size(hTabW, 24);
-            headsTabBtn.Location = new Point(80, 10);
+            headsTabBtn.Location = new Point(78 + fTabW + 5, 10);
             headsTabBtn.CornerRadius = 10;
             headsTabBtn.Tag = "heads";
             headsTabBtn.Click += delegate { ApplyAvatarMode("heads"); };
@@ -9847,7 +12009,7 @@ namespace EyeDock
             eyesTabBtn.Text = eyesTabLbl;
             eyesTabBtn.Font = modeFont;
             eyesTabBtn.Size = new Size(eTabW, 24);
-            eyesTabBtn.Location = new Point(80 + hTabW + 5, 10);
+            eyesTabBtn.Location = new Point(78 + fTabW + 5 + hTabW + 5, 10);
             eyesTabBtn.CornerRadius = 10;
             eyesTabBtn.Tag = "eyes";
             eyesTabBtn.Click += delegate { ApplyAvatarMode("eyes"); };
@@ -9855,23 +12017,26 @@ namespace EyeDock
             _customizePanel.Controls.Add(eyesTabBtn);
 
             Label head = new Label();
-            head.Text = L10n.T("🎨 استوديو العيون والرؤوس الحية — v7.1", "🎨 Living Eyes & 3D Heads Studio — v7.1");
-            head.Font = new Font("Segoe UI", 9.6f, FontStyle.Bold);
+            head.Text = L10n.T("🎨 إعدادات الشكل — v7.2", "🎨 Appearance Settings — v7.2");
+            head.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
             head.RightToLeft = L10n.Rtl;
             head.TextAlign = L10n.IsEn ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
-            head.Size = new Size(370, 22);
-            head.Location = new Point(DockW - 386, 10);
+            head.Size = new Size(260, 22);
+            head.Location = new Point(DockW - 274, 10);
             _customizePanel.Controls.Add(head);
 
-            // Left Magnified Macro HD Live Preview Showcase Card (expands taller in Heads mode!)
+            // Left Magnified Macro HD Live Preview Showcase Card (click 2+ times to laugh!)
             _studioMacroPreview = new SmoothPanel();
-            _studioMacroPreview.Size = new Size(144, IsHeadMode ? 166 : 126);
+            _studioMacroPreview.Size = new Size(144, 128);
             _studioMacroPreview.Location = new Point(14, 40);
             _studioMacroPreview.BackColor = Color.Transparent;
             _studioMacroPreview.Cursor = Cursors.Hand;
-            _studioMacroPreview.Click += delegate { TriggerHeadClickReaction(); };
+            _studioMacroPreview.MouseDown += delegate(object s, MouseEventArgs me)
+            {
+                if (me.Button == MouseButtons.Left) HandleDirectHeadSurfaceClick();
+            };
             _studioMacroPreview.Paint += delegate(object s, PaintEventArgs e)
             {
                 Graphics g = e.Graphics;
@@ -9883,11 +12048,14 @@ namespace EyeDock
                 {
                     HeadRenderer.DrawHead(
                         g,
-                        new RectangleF(6f, 6f, _studioMacroPreview.Width - 12f, _studioMacroPreview.Height - 28f),
+                        new RectangleF(6f, 4f, _studioMacroPreview.Width - 12f, _studioMacroPreview.Height - 24f),
                         _eyeSettings.HeadShape,
                         _lookX, _lookY, _blinkAmount, _headPhase, _sleepBlend,
                         _headClickBounce, _wakeBounce, _snakeTongueProg,
-                        true, 0f, false, false);
+                        true, 0f, false, false,
+                        _eyeSettings.HeadEyesEnabled, _eyeSettings.HeadMotionEnabled,
+                        _headLaughBlend, _headLaughIntensity, _headShakeBlend,
+                        null, null);
                 }
                 else
                 {
@@ -9902,13 +12070,13 @@ namespace EyeDock
                         _eyeSettings.EyeCount);
                 }
 
-                using (Font tagF = new Font("Segoe UI", 7.3f, FontStyle.Bold))
+                using (Font tagF = new Font("Segoe UI", 7.2f, FontStyle.Bold))
                 {
                     string pvText;
                     if (IsHeadMode)
                     {
                         pvText = string.Equals(_eyeSettings.HeadShape, "snake", StringComparison.OrdinalIgnoreCase)
-                            ? L10n.T("انقر لإخراج اللسان! 🐍", "Click for tongue! 🐍")
+                            ? L10n.T("انقر للسان / نقرتين 😂", "Click: tongue / 2x 😂")
                             : HeadRenderer.GetMeta(_eyeSettings.HeadShape).DisplayLabel;
                     }
                     else
@@ -10079,45 +12247,189 @@ namespace EyeDock
 
             _customizePanel.Controls.Add(colorsRow);
 
-            // Right 5-Row Full Gallery (Heads mode): All 34 Interactive 3D Heads!
+            // Right Scrollable Gallery (Heads mode): All 34 Interactive 3D Animal Heads!
             _studioHeadsGrid = new FlowLayoutPanel();
             _studioHeadsGrid.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             _studioHeadsGrid.WrapContents = true;
-            _studioHeadsGrid.AutoScroll = false;
+            _studioHeadsGrid.AutoScroll = true;
             _studioHeadsGrid.BackColor = Color.Transparent;
-            _studioHeadsGrid.Size = new Size(DockW - 174, 146);
+            _studioHeadsGrid.Size = new Size(DockW - 174, 132);
             _studioHeadsGrid.Location = new Point(162, 38);
-            _studioHeadBtns.Clear();
-            Font hBtnFont = new Font("Segoe UI", 7.1f, FontStyle.Bold);
-            for (int hi = 0; hi < HeadRenderer.Heads.Length; hi++)
-            {
-                HeadMeta hm = HeadRenderer.Heads[hi];
-                string hKey = hm.Key;
-                string hLbl = hm.DisplayLabel;
-                PillButton hb = new PillButton();
-                hb.Text = hLbl;
-                hb.Font = hBtnFont;
-                int hbw = Math.Max(56, TextRenderer.MeasureText(hLbl, hBtnFont).Width + 10);
-                hb.Size = new Size(hbw, 22);
-                hb.Margin = new Padding(3, 2, 0, 2);
-                hb.CornerRadius = 8;
-                hb.Tag = hKey;
-                hb.Click += delegate { ApplyHeadShape(hKey); };
-                _studioHeadBtns.Add(hb);
-                _studioHeadsGrid.Controls.Add(hb);
-            }
             _customizePanel.Controls.Add(_studioHeadsGrid);
+            RebuildStudioHeadsGrid();
 
-            _studioHeadInfoLbl = new Label();
-            _studioHeadInfoLbl.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
-            _studioHeadInfoLbl.ForeColor = Color.FromArgb(250, 204, 21);
-            _studioHeadInfoLbl.BackColor = Color.Transparent;
-            _studioHeadInfoLbl.RightToLeft = L10n.Rtl;
-            _studioHeadInfoLbl.TextAlign = L10n.IsEn ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleRight;
-            _studioHeadInfoLbl.Size = new Size(DockW - 176, 20);
-            _studioHeadInfoLbl.Location = new Point(162, 186);
-            _customizePanel.Controls.Add(_studioHeadInfoLbl);
+            // Right Dedicated Faces Manager Panel (Faces mode): Explicit Add / Edit / Delete + Saved Faces List!
+            _studioFacesPanel = new Panel();
+            _studioFacesPanel.BackColor = Color.Transparent;
+            _studioFacesPanel.Size = new Size(DockW - 174, 132);
+            _studioFacesPanel.Location = new Point(162, 38);
 
+            FlowLayoutPanel faceActionsBar = new FlowLayoutPanel();
+            faceActionsBar.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
+            faceActionsBar.WrapContents = false;
+            faceActionsBar.BackColor = Color.Transparent;
+            faceActionsBar.Size = new Size(_studioFacesPanel.Width, 34);
+            faceActionsBar.Location = new Point(0, 0);
+
+            Font faFont = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            string addFaceLbl = L10n.T("➕ إضافة وجه", "➕ Add Face");
+            PillButton addFaceBtn = new PillButton();
+            addFaceBtn.Text = addFaceLbl;
+            addFaceBtn.Font = faFont;
+            addFaceBtn.Size = new Size(TextRenderer.MeasureText(addFaceLbl, faFont).Width + 18, 28);
+            addFaceBtn.Margin = new Padding(4, 2, 0, 0);
+            addFaceBtn.CornerRadius = 10;
+            addFaceBtn.FillColor = Color.FromArgb(18, 60, 78);
+            addFaceBtn.BorderColor = ColCyan;
+            addFaceBtn.TextColor = Color.White;
+            addFaceBtn.Click += delegate { OpenCustomFaceEditor(null); };
+            faceActionsBar.Controls.Add(addFaceBtn);
+
+            string editFaceLbl = L10n.T("✏️ تعديل الوجه", "✏️ Edit Face");
+            _studioEditFaceBtn = new PillButton();
+            _studioEditFaceBtn.Text = editFaceLbl;
+            _studioEditFaceBtn.Font = faFont;
+            _studioEditFaceBtn.Size = new Size(TextRenderer.MeasureText(editFaceLbl, faFont).Width + 18, 28);
+            _studioEditFaceBtn.Margin = new Padding(4, 2, 0, 0);
+            _studioEditFaceBtn.CornerRadius = 10;
+            _studioEditFaceBtn.FillColor = Color.FromArgb(24, 42, 62);
+            _studioEditFaceBtn.BorderColor = ColCyan;
+            _studioEditFaceBtn.Click += delegate
+            {
+                CustomFaceProfile cp = _store.GetCustomFaceById(_eyeSettings.HeadShape);
+                if (cp != null) OpenCustomFaceEditor(cp);
+                else MessageBox.Show(this, L10n.T("اختر وجهاً من القائمة أولاً لتعديله.", "Select a face from the list first to edit it."), "EyeDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+            faceActionsBar.Controls.Add(_studioEditFaceBtn);
+
+            string delFaceLbl = L10n.T("🗑 حذف الوجه", "🗑 Delete Face");
+            _studioDelFaceBtn = new PillButton();
+            _studioDelFaceBtn.Text = delFaceLbl;
+            _studioDelFaceBtn.Font = faFont;
+            _studioDelFaceBtn.Size = new Size(TextRenderer.MeasureText(delFaceLbl, faFont).Width + 18, 28);
+            _studioDelFaceBtn.Margin = new Padding(4, 2, 0, 0);
+            _studioDelFaceBtn.CornerRadius = 10;
+            _studioDelFaceBtn.FillColor = Color.FromArgb(52, 24, 28);
+            _studioDelFaceBtn.BorderColor = Color.FromArgb(180, ColDanger.R, ColDanger.G, ColDanger.B);
+            _studioDelFaceBtn.TextColor = Color.FromArgb(255, 170, 165);
+            _studioDelFaceBtn.Click += delegate { DeleteActiveCustomFace(); };
+            faceActionsBar.Controls.Add(_studioDelFaceBtn);
+            _studioFacesPanel.Controls.Add(faceActionsBar);
+
+            _studioFacesList = new FlowLayoutPanel();
+            _studioFacesList.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
+            _studioFacesList.WrapContents = true;
+            _studioFacesList.AutoScroll = true;
+            _studioFacesList.BackColor = Color.FromArgb(16, 18, 26);
+            _studioFacesList.Size = new Size(_studioFacesPanel.Width, 92);
+            _studioFacesList.Location = new Point(0, 38);
+            _studioFacesPanel.Controls.Add(_studioFacesList);
+
+            _studioFacesEmptyLbl = new Label();
+            _studioFacesEmptyLbl.Text = L10n.T(
+                "لا توجد وجوه مضافة بعد 👤\r\nاضغط «➕ إضافة وجه» بالأعلى لرفع صورتك (مقصوصة جاهزة أو عادية).",
+                "No custom faces added yet 👤\r\nClick '➕ Add Face' above to upload your photo (transparent PNG or regular photo).");
+            _studioFacesEmptyLbl.Font = new Font("Segoe UI", 8.2f, FontStyle.Regular);
+            _studioFacesEmptyLbl.ForeColor = ColMuted;
+            _studioFacesEmptyLbl.BackColor = Color.FromArgb(16, 18, 26);
+            _studioFacesEmptyLbl.RightToLeft = L10n.Rtl;
+            _studioFacesEmptyLbl.TextAlign = ContentAlignment.MiddleCenter;
+            _studioFacesEmptyLbl.Size = new Size(_studioFacesPanel.Width - 8, 84);
+            _studioFacesEmptyLbl.Location = new Point(4, 42);
+            _studioFacesPanel.Controls.Add(_studioFacesEmptyLbl);
+            _studioFacesEmptyLbl.BringToFront();
+
+            _customizePanel.Controls.Add(_studioFacesPanel);
+            RebuildStudioFacesList();
+
+            // Full-Width Behavior Controls Row (Heads & Faces modes, y=174): Clear Labeled Toggles + Quick Test Actions!
+            _studioHeadControlsRow = new FlowLayoutPanel();
+            _studioHeadControlsRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
+            _studioHeadControlsRow.WrapContents = false;
+            _studioHeadControlsRow.BackColor = Color.Transparent;
+            _studioHeadControlsRow.Size = new Size(DockW - 28, 34);
+            _studioHeadControlsRow.Location = new Point(14, 174);
+
+            Font hcFont = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            _studioHeadEyesBtn = CreateCompactHeadToggle(L10n.T("👁 حركة العيون", "👁 Eyes"), _eyeSettings.HeadEyesEnabled, ColAccent);
+            _studioHeadEyesBtn.Click += delegate
+            {
+                _eyeSettings.HeadEyesEnabled = !_eyeSettings.HeadEyesEnabled;
+                _eyeSettings.InitializedHeadControlsV72 = true;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHeadControls();
+                RefreshEyeOverlay();
+            };
+            _studioHeadControlsRow.Controls.Add(_studioHeadEyesBtn);
+
+            _studioHeadSleepBtn = CreateCompactHeadToggle(L10n.T("💤 النوم", "💤 Sleep"), _eyeSettings.HeadSleepEnabled, Color.FromArgb(148, 163, 255));
+            _studioHeadSleepBtn.Click += delegate
+            {
+                _eyeSettings.HeadSleepEnabled = !_eyeSettings.HeadSleepEnabled;
+                if (!_eyeSettings.HeadSleepEnabled) _forceSleepTest = false;
+                _eyeSettings.InitializedHeadControlsV72 = true;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHeadControls();
+                RefreshStudioTipLabel();
+                RefreshEyeOverlay();
+            };
+            _studioHeadControlsRow.Controls.Add(_studioHeadSleepBtn);
+
+            _studioHeadMotionBtn = CreateCompactHeadToggle(L10n.T("↔ هز الرأس", "↔ Shake"), _eyeSettings.HeadMotionEnabled, Color.FromArgb(245, 158, 11));
+            _studioHeadMotionBtn.Click += delegate
+            {
+                _eyeSettings.HeadMotionEnabled = !_eyeSettings.HeadMotionEnabled;
+                _eyeSettings.InitializedHeadControlsV72 = true;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHeadControls();
+                RefreshEyeOverlay();
+            };
+            _studioHeadControlsRow.Controls.Add(_studioHeadMotionBtn);
+
+            _studioHeadLaughBtn = CreateCompactHeadToggle(L10n.T("😂 الضحك", "😂 Laugh"), _eyeSettings.HeadLaughEnabled, ColSuccess);
+            _studioHeadLaughBtn.Click += delegate
+            {
+                _eyeSettings.HeadLaughEnabled = !_eyeSettings.HeadLaughEnabled;
+                _eyeSettings.InitializedHeadControlsV72 = true;
+                _store.SaveSettings(_eyeSettings);
+                RefreshStudioHeadControls();
+            };
+            _studioHeadControlsRow.Controls.Add(_studioHeadLaughBtn);
+
+            string tLaughLbl = L10n.T("😂 جرّب الضحك", "😂 Test Laugh");
+            PillButton testLaughMini = new PillButton();
+            testLaughMini.Text = tLaughLbl;
+            testLaughMini.Font = hcFont;
+            testLaughMini.Size = new Size(TextRenderer.MeasureText(tLaughLbl, hcFont).Width + 12, 26);
+            testLaughMini.Margin = new Padding(8, 3, 0, 0);
+            testLaughMini.CornerRadius = 9;
+            testLaughMini.BorderColor = Color.FromArgb(140, ColSuccess.R, ColSuccess.G, ColSuccess.B);
+            testLaughMini.Click += delegate { TriggerHeadLaugh(3); };
+            _studioHeadControlsRow.Controls.Add(testLaughMini);
+
+            string tShakeLbl = L10n.T("↔ هزّ", "↔ Shake");
+            PillButton testShakeMini = new PillButton();
+            testShakeMini.Text = tShakeLbl;
+            testShakeMini.Font = hcFont;
+            testShakeMini.Size = new Size(TextRenderer.MeasureText(tShakeLbl, hcFont).Width + 12, 26);
+            testShakeMini.Margin = new Padding(3, 3, 0, 0);
+            testShakeMini.CornerRadius = 9;
+            testShakeMini.BorderColor = Color.FromArgb(140, 245, 158, 11);
+            testShakeMini.Click += delegate { TriggerHeadShake(); };
+            _studioHeadControlsRow.Controls.Add(testShakeMini);
+
+            string tSleepLbl = L10n.T("😴 نوم الآن", "😴 Sleep");
+            PillButton testSleepMini = new PillButton();
+            testSleepMini.Text = tSleepLbl;
+            testSleepMini.Font = hcFont;
+            testSleepMini.Size = new Size(TextRenderer.MeasureText(tSleepLbl, hcFont).Width + 12, 26);
+            testSleepMini.Margin = new Padding(3, 3, 0, 0);
+            testSleepMini.CornerRadius = 9;
+            testSleepMini.BorderColor = Color.FromArgb(140, 148, 163, 255);
+            testSleepMini.Click += delegate { TriggerSleepNow(); };
+            _studioHeadControlsRow.Controls.Add(testSleepMini);
+
+            _customizePanel.Controls.Add(_studioHeadControlsRow);
             RefreshStudioModeVisibility();
 
             // Dedicated Row: 6 Crisp Eye Size Presets (incl. 2x Smaller & 1x Smaller with 4x SSAA!) + Fine Step [-]/[+]
@@ -10321,21 +12633,32 @@ namespace EyeDock
 
             _customizePanel.Controls.Add(togglesRow);
 
-            Label tip = new Label();
-            tip.Text = L10n.T(
-                "اختر عيناً أو عينين متناسقتين بالأعلى  •  بدّل اللغة AR/EN فوراً  •  حد CPU (10%–95% أو معطّل)  •  Ctrl + العجلة لحجم العين",
-                "Pick Single or Paired eyes above  •  Switch AR/EN instantly  •  CPU limit (10%–95% or Off)  •  Ctrl+Wheel to resize");
-            tip.Font = new Font("Segoe UI", 7.9f, FontStyle.Regular);
-            tip.ForeColor = ColMuted;
-            tip.BackColor = Color.Transparent;
-            tip.RightToLeft = L10n.Rtl;
-            tip.TextAlign = ContentAlignment.MiddleLeft;
-            tip.Size = new Size(DockW - 28, 20);
-            tip.Location = new Point(14, CustomizeH - 26);
-            _customizePanel.Controls.Add(tip);
+            _studioTipLabel = new Label();
+            _studioTipLabel.Font = new Font("Segoe UI", 7.9f, FontStyle.Regular);
+            _studioTipLabel.ForeColor = ColMuted;
+            _studioTipLabel.BackColor = Color.Transparent;
+            _studioTipLabel.RightToLeft = L10n.Rtl;
+            _studioTipLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _studioTipLabel.Size = new Size(DockW - 28, 20);
+            _studioTipLabel.Location = new Point(14, CustomizeH - 26);
+            _customizePanel.Controls.Add(_studioTipLabel);
+            RefreshStudioTipLabel();
 
             AttachHoverRecursive(_customizePanel);
             Controls.Add(_customizePanel);
+        }
+
+        private PillButton CreateCompactHeadToggle(string label, bool enabled, Color accent)
+        {
+            PillButton btn = new PillButton();
+            btn.Font = new Font("Segoe UI", 7.7f, FontStyle.Bold);
+            int w = TextRenderer.MeasureText(label + " ✓", btn.Font).Width + 14;
+            btn.Size = new Size(w, 26);
+            btn.Margin = new Padding(4, 3, 0, 0);
+            btn.CornerRadius = 10;
+            btn.Tag = label;
+            StyleTogglePill(btn, enabled, accent);
+            return btn;
         }
 
         private PillButton CreateTogglePill(string label, bool enabled, Color accent)
@@ -10691,19 +13014,46 @@ namespace EyeDock
             Point cursor = Cursor.Position;
             if (cursor != _prevCursorPos)
             {
+                int dxMove = cursor.X - _prevCursorPos.X;
                 _prevCursorPos = cursor;
                 _stationaryFrames = 0;
                 ResetIdleActivity();
                 if (_tickTimer.Interval != 16) _tickTimer.Interval = 16;
+
+                // Playful horizontal mouse-wiggle -> triggers interactive Head Shake!
+                if (IsHeadMode && _eyeSettings.HeadMotionEnabled && !_isDraggingEye && Math.Abs(dxMove) >= 14)
+                {
+                    int dir = dxMove > 0 ? 1 : -1;
+                    long nowW = DateTime.UtcNow.Ticks;
+                    if (_wiggleStartTicks == 0 || (nowW - _wiggleStartTicks) / 10000.0 > 620.0)
+                    {
+                        _wiggleStartTicks = nowW;
+                        _wiggleLastDir = dir;
+                        _wiggleFlips = 1;
+                    }
+                    else if (dir != _wiggleLastDir)
+                    {
+                        _wiggleLastDir = dir;
+                        _wiggleFlips++;
+                        if (_wiggleFlips >= 4)
+                        {
+                            _wiggleFlips = 0;
+                            _wiggleStartTicks = 0;
+                            TriggerHeadShake();
+                        }
+                    }
+                }
             }
             else
             {
                 _stationaryFrames++;
             }
 
-            // 15-Second Inactivity Sleep Mode transition
+            // Configurable Inactivity Sleep Mode transition (+ instant Sleep Now preview!)
             double idleSec = (DateTime.UtcNow.Ticks - _lastActivityTicks) / 10000000.0;
-            bool shouldSleep = idleSec >= 15.0 && !_expanded && !_isDraggingEye && !_isDropHovering;
+            bool sleepAllowed = IsHeadMode ? _eyeSettings.HeadSleepEnabled : true;
+            double sleepLimit = IsHeadMode ? Math.Max(5.0, (double)_eyeSettings.HeadSleepSeconds) : 15.0;
+            bool shouldSleep = _forceSleepTest || (sleepAllowed && idleSec >= sleepLimit && !_expanded && !_isDraggingEye && !_isDropHovering && _headLaughTicks == 0);
             float targetSleep = shouldSleep ? 1.0f : 0.0f;
             if (Math.Abs(_sleepBlend - targetSleep) > 0.01f)
             {
@@ -10713,6 +13063,40 @@ namespace EyeDock
             else if (_sleepBlend != targetSleep)
             {
                 _sleepBlend = targetSleep;
+            }
+
+            // Joyful Double/Multi-Click Laugh envelope decay
+            if (_headLaughTicks > 0)
+            {
+                double lSec = (DateTime.UtcNow.Ticks - _headLaughTicks) / 10000000.0;
+                if (lSec >= _headLaughDuration)
+                {
+                    _headLaughTicks = 0;
+                    _headLaughBlend = 0f;
+                }
+                else
+                {
+                    float fadeIn = (float)Math.Min(1.0, lSec / 0.14);
+                    float fadeOut = (float)Math.Min(1.0, Math.Max(0.0, (_headLaughDuration - lSec) / 0.32));
+                    _headLaughBlend = Math.Min(fadeIn, fadeOut);
+                }
+                eyeNeedsRedraw = true;
+            }
+
+            // Interactive Head-Shake envelope decay (0.78s smooth wobble)
+            if (_headShakeTicks > 0)
+            {
+                double sSec = (DateTime.UtcNow.Ticks - _headShakeTicks) / 10000000.0;
+                if (sSec >= 0.78)
+                {
+                    _headShakeTicks = 0;
+                    _headShakeBlend = 0f;
+                }
+                else
+                {
+                    _headShakeBlend = (float)Math.Sin((sSec / 0.78) * Math.PI);
+                }
+                eyeNeedsRedraw = true;
             }
 
             // Click & wake-up spring decay
@@ -10798,6 +13182,8 @@ namespace EyeDock
             bool canSleep = !_expanded &&
                             _blinkDir == 0 &&
                             _snakeTongueTicks == 0 &&
+                            _headLaughTicks == 0 &&
+                            _headShakeTicks == 0 &&
                             _headClickBounce < 0.02f &&
                             !_eyeMouseDown &&
                             !_isDraggingEye &&
@@ -11427,7 +13813,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v7.1", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v7.2", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
