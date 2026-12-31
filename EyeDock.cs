@@ -9813,7 +9813,7 @@ namespace EyeDock
             else
             {
                 _studioTipLabel.Text = L10n.T(
-                    "اختر عيناً أو عينين متناسقتين بالأعلى  •  بدّل اللغة AR/EN فوراً  •  حد CPU (10%–95% أو معطّل)  •  Ctrl + العجلة لحجم العين",
+                    "اختر عيناً أو عينين متناسقتين بالأعلى  •  بدّل اللغة AR/EN فوراً  •  حد CPU (10%–95% أو معطّل)  •  Ctrl + العجلة لحجم الشكل",
                     "Pick Single or Paired eyes above  •  Switch AR/EN instantly  •  CPU limit (10%–95% or Off)  •  Ctrl+Wheel to resize");
                 _studioTipLabel.ForeColor = ColMuted;
             }
@@ -10720,7 +10720,7 @@ namespace EyeDock
             pairSubMenu.DropDownItems.Add(oneEyeItem);
             pairSubMenu.DropDownItems.Add(twoEyesItem);
 
-            ToolStripMenuItem sizeSubMenu = new ToolStripMenuItem(L10n.T("📏 حجم العين (تصغير / تكبير)", "📏 Eye Size"));
+            ToolStripMenuItem sizeSubMenu = new ToolStripMenuItem(L10n.T("📏 حجم الشكل (تصغير / تكبير)", "📏 Shape Size"));
             for (int si = 0; si < EyeScalePresets.Length; si++)
             {
                 string sLabel = GetScaleLabel(EyeScalePresets[si].Value, EyeScalePresets[si].Key);
@@ -12441,7 +12441,7 @@ namespace EyeDock
             sizesRow.Location = new Point(14, 212);
 
             Label szTitle = new Label();
-            szTitle.Text = L10n.T("📏 حجم العين:", "📏 Eye Size:");
+            szTitle.Text = L10n.T("📏 حجم الشكل:", "📏 Shape Size:");
             szTitle.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             szTitle.ForeColor = ColMuted;
             szTitle.BackColor = Color.Transparent;
