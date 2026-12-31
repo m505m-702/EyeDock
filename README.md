@@ -1,12 +1,12 @@
 <div align="center">
 
-# 👁️ EyeDock v8.0 — 22 Eyes + 34 Heads + Custom Faces + Encrypted Personal Vault (AES-256)
+# 👁️ EyeDock v8.1 — 22 Eyes + 34 Heads + Custom Faces + Vault w/ Live In-Vault Previews
 
 **قائمتان مستقلتان: 22 عيناً حية (مفردة أو زوج متناسق) + 34 رأساً ثلاثي الأبعاد بعيون معايرة بدقة + إمكانية إضافة وجهك الشخصي (صورة مقصوصة جاهزة أو بقص تلقائي/بيضاوي)، مع تحكم كامل بالعيون والنوم وهز الرأس والضحك عند النقر مرتين+!**  
 *32-Bit Per-Pixel Alpha Floating Living Eyes (22), Calibrated Interactive 3D Heads (34), and Custom Human Face Studio with live eyes, skin-tone eyelids, head shake, double-click laugh, configurable sleep mode, Bilingual AR/EN UI & Quick Notes — Single-file Native Windows `.exe`, Zero Dependencies.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0A84FF?style=for-the-badge&logo=windows)
-![Version](https://img.shields.io/badge/Release-v8.0%20Encrypted%20Vault-30D158?style=for-the-badge)
+![Version](https://img.shields.io/badge/Release-v8.1%20Vault%20Previews-30D158?style=for-the-badge)
 ![Living Eyes](https://img.shields.io/badge/Eyes%20%2B%20Heads-22%20%2B%2034-BF5AF2?style=for-the-badge)
 ![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.0%25-FF9F0A?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-F43F5E?style=for-the-badge)
@@ -32,6 +32,17 @@
 ![EyeDock v6.0 Full 22-Eye Collection](./assets/eyedock_banner.png)
 
 </div>
+
+---
+
+## 🌟 ما الجديد في تحديث `v8.1`؟ | What's New in v8.1?
+
+- **👁️ معاينة كاملة للملفات داخل الخزنة بعد فتح كلمة السر:**
+  - **صور (حتى `50 MB`):** معاينة عالية الدقة **في الذاكرة فقط** + صور مصغّرة حية على البطاقات تُمسح من الذاكرة فور قفل الخزنة!
+  - **ملفات نصية وبرمجية (حتى `4 MB`):** عرض فوري مع دعم العربية (`UTF-8` / `Windows-1256`).
+  - **مجلدات مشفّرة وأرشيفات `.zip`:** استعراض قائمة الملفات والأحجام بالكامل داخل الخزنة قبل فك الضغط.
+  - **مستندات Office (`.docx` / `.xlsx` / `.pptx`):** استخراج ومعاينة النص مباشرة في الذاكرة!
+  - **فيديو / PDF / صوت / تطبيقات:** عرض معاينة مصغّرة حقيقية (`256px` — لقطة فيديو / غلاف PDF / أيقونة التطبيق) مع أزرار مخصّصة واضحة: **`▶ فتح بالبرنامج`**، **`📋 نسخ المحتوى`**، **`↩ استعادة...`**، و**`🗑 حذف`**.
 
 ---
 

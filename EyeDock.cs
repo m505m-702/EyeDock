@@ -1,4 +1,4 @@
-﻿// EyeDock v8.0 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
+﻿// EyeDock v8.1 - 22 Living Eyes + 34 Calibrated 3D Heads + Custom Human Faces (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -6369,6 +6369,66 @@ namespace EyeDock
         private static readonly HashSet<string> PendingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly AutoResetEvent WakeSignal = new AutoResetEvent(false);
         private static bool _workerStarted;
+        public static Func<string, Bitmap> VaultThumbResolver;
+
+        public static void ClearVaultCache()
+        {
+            lock (CacheLock)
+            {
+                List<string> toRemove = new List<string>();
+                foreach (KeyValuePair<string, Bitmap> kv in Cache)
+                {
+                    if (kv.Key.StartsWith("vault://", StringComparison.OrdinalIgnoreCase))
+                        toRemove.Add(kv.Key);
+                }
+                for (int i = 0; i < toRemove.Count; i++)
+                {
+                    Bitmap old;
+                    if (Cache.TryGetValue(toRemove[i], out old))
+                    {
+                        Cache.Remove(toRemove[i]);
+                        try { if (old != null) old.Dispose(); } catch { }
+                    }
+                }
+            }
+        }
+
+        public static Bitmap ExtractLargePreview(string path, int targetSize)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            bool isShellApp = path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase);
+            if (!isShellApp && !File.Exists(path) && !Directory.Exists(path)) return null;
+
+            NativeMethods.IShellItemImageFactory factory = null;
+            Guid guid = ImageFactoryGuid;
+            try
+            {
+                int hr = NativeMethods.SHCreateItemFromParsingName(path, IntPtr.Zero, ref guid, out factory);
+                if (hr != 0 || factory == null) return null;
+                IntPtr hBitmap = IntPtr.Zero;
+                try
+                {
+                    hr = factory.GetImage(
+                        new NativeMethods.SIZE(targetSize, targetSize),
+                        NativeMethods.SIIGBF.SIIGBF_BIGGERSIZEOK | NativeMethods.SIIGBF.SIIGBF_RESIZETOFIT,
+                        out hBitmap);
+                    if (hr != 0 || hBitmap == IntPtr.Zero) return null;
+                    using (Bitmap fromHbm = Image.FromHbitmap(hBitmap))
+                    {
+                        return new Bitmap(fromHbm);
+                    }
+                }
+                finally
+                {
+                    if (hBitmap != IntPtr.Zero) NativeMethods.DeleteObject(hBitmap);
+                }
+            }
+            catch { return null; }
+            finally
+            {
+                if (factory != null) Marshal.ReleaseComObject(factory);
+            }
+        }
 
         private static readonly Guid ImageFactoryGuid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
 
@@ -6504,6 +6564,29 @@ namespace EyeDock
         {
             Bitmap cached = TryGetCached(path);
             if (cached != null) return cached;
+
+            if (!string.IsNullOrEmpty(path) && path.StartsWith("vault://", StringComparison.OrdinalIgnoreCase))
+            {
+                Bitmap vBmp = null;
+                try
+                {
+                    if (VaultThumbResolver != null) vBmp = VaultThumbResolver(path);
+                }
+                catch { }
+                if (vBmp != null)
+                {
+                    lock (CacheLock)
+                    {
+                        if (!Cache.ContainsKey(path))
+                        {
+                            Cache[path] = vBmp;
+                            CacheOrder.Enqueue(path);
+                        }
+                    }
+                    return vBmp;
+                }
+                return CreateFallbackBadge("vault", ThumbSize);
+            }
 
             Bitmap raw = null;
             try { raw = ExtractViaShell(path, category == "apps" || category == "docs" || category == "shelf"); } catch { }
@@ -7019,10 +7102,18 @@ namespace EyeDock
                          item.ActionKind == CardActionKind.WebUrl ||
                          item.ActionKind == CardActionKind.ClipboardText ||
                          item.ActionKind == CardActionKind.ClipboardLink ||
-                         item.ActionKind == CardActionKind.NoteItem ||
-                         item.ActionKind == CardActionKind.VaultItem)
+                         item.ActionKind == CardActionKind.NoteItem)
                 {
                     thumb = ThumbnailProvider.GetFallbackBadge(item.Category);
+                }
+                else if (item.ActionKind == CardActionKind.VaultItem)
+                {
+                    thumb = ThumbnailProvider.TryGetCached(item.Path);
+                    if (thumb == null)
+                    {
+                        thumb = ThumbnailProvider.GetFallbackBadge("vault");
+                        RequestThumbnailAsync(item);
+                    }
                 }
                 else
                 {
@@ -10401,7 +10492,7 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v8.0 Bilingual Eyes, 34 Heads, Faces & Encrypted Vault
+    // Main Living EyeDock v8.1 Bilingual Eyes, 34 Heads, Faces & Encrypted Vault
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
@@ -10517,6 +10608,10 @@ namespace EyeDock
         private Label _previewTitleLbl;
         private Label _previewMetaLbl;
         private PillButton _previewPinBtn;
+        private PillButton _previewOpenBtn;
+        private PillButton _previewCopyBtn;
+        private PillButton _previewFolderBtn;
+        private PillButton _previewShelfBtn;
         private IndexedItem _previewItem;
         private Bitmap _previewBitmap;
 
@@ -11370,20 +11465,20 @@ namespace EyeDock
             {
                 if (_monitor.LastPauseWasGame)
                 {
-                    SetTrayText(L10n.T("EyeDock v8.0 (متوقف: وضع اللعب)", "EyeDock v8.0 (Paused: Game Mode)"));
+                    SetTrayText(L10n.T("EyeDock v8.1 (متوقف: وضع اللعب)", "EyeDock v8.1 (Paused: Game Mode)"));
                 }
                 else if (_monitor.LastPauseWasCpu)
                 {
-                    SetTrayText(string.Format(L10n.T("EyeDock v8.0 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v8.0 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
+                    SetTrayText(string.Format(L10n.T("EyeDock v8.1 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v8.1 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
                 }
                 else
                 {
-                    SetTrayText(L10n.T("EyeDock v8.0 (متوقف مؤقتاً)", "EyeDock v8.0 (Paused)"));
+                    SetTrayText(L10n.T("EyeDock v8.1 (متوقف مؤقتاً)", "EyeDock v8.1 (Paused)"));
                 }
             }
             else
             {
-                SetTrayText(string.Format("EyeDock v8.0 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                SetTrayText(string.Format("EyeDock v8.1 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
                 if (!_store.IsScanning && _statusLabel != null)
                 {
                     if (_eyeSettings.CpuGuardEnabled)
@@ -11436,6 +11531,7 @@ namespace EyeDock
             _reopenCategoryOnStart = reopenCategory;
             _store = new FileIndexStore();
             _vault = new VaultStore(_store.DataDir);
+            ThumbnailProvider.VaultThumbResolver = ResolveVaultCardThumbnail;
             HeadRenderer.RegisterCustomFaceProvider(
                 delegate(string key) { return _store.GetCustomFaceById(key); },
                 delegate(string key) { return _store.GetCustomFaceImagePath(key); });
@@ -11448,7 +11544,7 @@ namespace EyeDock
             L10n.SetLanguage(_eyeSettings.Language);
             SyncMonitorSettings();
 
-            Text = "EyeDock v8.0";
+            Text = "EyeDock v8.1";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -11548,7 +11644,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            SetTrayText(string.Format(L10n.T("EyeDock v8.0 ({0} للبحث السريع)", "EyeDock v8.0 ({0} quick search)"), _activeHotkeyLabel));
+            SetTrayText(string.Format(L10n.T("EyeDock v8.1 ({0} للبحث السريع)", "EyeDock v8.1 ({0} quick search)"), _activeHotkeyLabel));
 
             // Safely reopen Studio or active category AFTER window handle exists (fixes BeginInvoke crash on language switch!)
             if (!_didReopenOnStart && (_reopenStudioOnStart || !string.IsNullOrEmpty(_reopenCategoryOnStart)))
@@ -12333,7 +12429,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            SetTrayText(L10n.T("EyeDock v8.0 (Alt+Space للبحث السريع)", "EyeDock v8.0 (Alt+Space quick search)"));
+            SetTrayText(L10n.T("EyeDock v8.1 (Alt+Space للبحث السريع)", "EyeDock v8.1 (Alt+Space quick search)"));
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -12578,7 +12674,7 @@ namespace EyeDock
             _barPanel.Controls.Add(langLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = L10n.T("جاهز • EyeDock v8.0 HD", "Ready • EyeDock v8.0 HD");
+            _statusLabel.Text = L10n.T("جاهز • EyeDock v8.1 HD", "Ready • EyeDock v8.1 HD");
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -12941,32 +13037,39 @@ namespace EyeDock
             actionRow.Size = new Size(_previewOverlay.Width - 28, 34);
             actionRow.Location = new Point(14, 296);
 
-            PillButton openBtn = new PillButton();
-            openBtn.Text = L10n.T("▶ فتح / نسخ", "▶ Open / Copy");
-            openBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            openBtn.Size = new Size(106, 28);
-            openBtn.FillColor = Color.FromArgb(24, 52, 92);
-            openBtn.BorderColor = ColAccent;
-            openBtn.Click += delegate { if (_previewItem != null) ActivateCardItem(_previewItem); };
-            actionRow.Controls.Add(openBtn);
-
-            PillButton copyFileBtn = new PillButton();
-            copyFileBtn.Text = L10n.T("📎 نسخ مباشر", "📎 Direct Copy");
-            copyFileBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
-            copyFileBtn.Size = new Size(104, 28);
-            copyFileBtn.Click += delegate { if (_previewItem != null) CopyItemDirectlyToClipboard(_previewItem); };
-            actionRow.Controls.Add(copyFileBtn);
-
-            PillButton folderBtn = new PillButton();
-            folderBtn.Text = L10n.T("📂 فتح المجلد", "📂 Open Folder");
-            folderBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
-            folderBtn.Size = new Size(104, 28);
-            folderBtn.Click += delegate
+            _previewOpenBtn = new PillButton();
+            _previewOpenBtn.Text = L10n.T("▶ فتح / نسخ", "▶ Open / Copy");
+            _previewOpenBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _previewOpenBtn.Size = new Size(112, 28);
+            _previewOpenBtn.FillColor = Color.FromArgb(24, 52, 92);
+            _previewOpenBtn.BorderColor = ColAccent;
+            _previewOpenBtn.Click += delegate
             {
-                if (_previewItem != null && !_previewItem.Path.StartsWith("clip://") && !_previewItem.Path.StartsWith("note://") && !_previewItem.Path.StartsWith("vault://"))
+                if (_previewItem == null) return;
+                if (_previewItem.ActionKind == CardActionKind.VaultItem) OpenVaultItemExternal(_previewItem);
+                else ActivateCardItem(_previewItem);
+            };
+            actionRow.Controls.Add(_previewOpenBtn);
+
+            _previewCopyBtn = new PillButton();
+            _previewCopyBtn.Text = L10n.T("📎 نسخ مباشر", "📎 Direct Copy");
+            _previewCopyBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _previewCopyBtn.Size = new Size(104, 28);
+            _previewCopyBtn.Click += delegate { if (_previewItem != null) CopyItemDirectlyToClipboard(_previewItem); };
+            actionRow.Controls.Add(_previewCopyBtn);
+
+            _previewFolderBtn = new PillButton();
+            _previewFolderBtn.Text = L10n.T("📂 فتح المجلد", "📂 Open Folder");
+            _previewFolderBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _previewFolderBtn.Size = new Size(104, 28);
+            _previewFolderBtn.Click += delegate
+            {
+                if (_previewItem == null) return;
+                if (_previewItem.ActionKind == CardActionKind.VaultItem) RestoreVaultItem(_previewItem, true);
+                else if (!_previewItem.Path.StartsWith("clip://") && !_previewItem.Path.StartsWith("note://") && !_previewItem.Path.StartsWith("vault://"))
                     RevealInExplorer(_previewItem.Path);
             };
-            actionRow.Controls.Add(folderBtn);
+            actionRow.Controls.Add(_previewFolderBtn);
 
             _previewPinBtn = new PillButton();
             _previewPinBtn.Text = L10n.T("📌 تثبيت", "📌 Pin");
@@ -12984,24 +13087,230 @@ namespace EyeDock
             };
             actionRow.Controls.Add(_previewPinBtn);
 
-            PillButton shelfBtn = new PillButton();
-            shelfBtn.Text = L10n.T("🧲 للرف", "🧲 To Shelf");
-            shelfBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
-            shelfBtn.Size = new Size(82, 28);
-            shelfBtn.Click += delegate
+            _previewShelfBtn = new PillButton();
+            _previewShelfBtn.Text = L10n.T("🧲 للرف", "🧲 To Shelf");
+            _previewShelfBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _previewShelfBtn.Size = new Size(86, 28);
+            _previewShelfBtn.Click += delegate
             {
-                if (_previewItem != null && (File.Exists(_previewItem.Path) || Directory.Exists(_previewItem.Path)))
+                if (_previewItem == null) return;
+                if (_previewItem.ActionKind == CardActionKind.VaultItem)
+                {
+                    IndexedItem target = _previewItem;
+                    if (MessageBox.Show(this, string.Format(L10n.T("هل تريد حذف «{0}» نهائياً من الخزنة؟", "Permanently delete \"{0}\" from the Vault?"), target.Name), "EyeDock Vault", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    {
+                        _vault.DeleteEntry(target.Path);
+                        ThumbnailProvider.ClearVaultCache();
+                        CloseQuickLook();
+                        UpdateCounts();
+                        RenderList();
+                        ShowFlashStatus(L10n.T("🗑 تم حذف العنصر من الخزنة", "🗑 Item deleted from Vault"), ColMuted);
+                    }
+                    return;
+                }
+                if (File.Exists(_previewItem.Path) || Directory.Exists(_previewItem.Path))
                 {
                     _store.AddPathsToShelf(new string[] { _previewItem.Path });
                     UpdateCounts();
                     ShowFlashStatus(L10n.T("🧲 أُضيف إلى الرف السريع ✓", "🧲 Added to Drop Shelf ✓"), ColCyan);
                 }
             };
-            actionRow.Controls.Add(shelfBtn);
+            actionRow.Controls.Add(_previewShelfBtn);
 
             _previewOverlay.Controls.Add(actionRow);
             _dropdownPanel.Controls.Add(_previewOverlay);
             _previewOverlay.BringToFront();
+        }
+
+        private Bitmap ResolveVaultCardThumbnail(string vaultPath)
+        {
+            if (_vault == null || !_vault.IsUnlocked) return null;
+            VaultEntry ve = _vault.GetEntryById(vaultPath);
+            if (ve == null) return null;
+
+            string ext = (Path.GetExtension(ve.Name) ?? "").ToLowerInvariant();
+            if (ve.EntryKind == "IMAGE")
+            {
+                try
+                {
+                    byte[] imgBytes = _vault.DecryptEntryToMemory(ve.Id, 15 * 1024 * 1024);
+                    if (imgBytes != null)
+                    {
+                        using (MemoryStream ms = new MemoryStream(imgBytes))
+                        using (Image src = Image.FromStream(ms, false, false))
+                        {
+                            Bitmap thumb = new Bitmap(44, 44);
+                            using (Graphics g = Graphics.FromImage(thumb))
+                            {
+                                g.SmoothingMode = SmoothingMode.HighQuality;
+                                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                g.Clear(Color.Transparent);
+                                using (GraphicsPath clip = GraphicsHelper.CreateRoundedRect(0.5f, 0.5f, 43f, 43f, 9f))
+                                {
+                                    g.SetClip(clip);
+                                    double ratio = Math.Max(44.0 / src.Width, 44.0 / src.Height);
+                                    int dw = (int)Math.Ceiling(src.Width * ratio);
+                                    int dh = (int)Math.Ceiling(src.Height * ratio);
+                                    g.DrawImage(src, (44 - dw) / 2, (44 - dh) / 2, dw, dh);
+                                    g.ResetClip();
+                                    using (Pen p = new Pen(Color.FromArgb(160, 16, 185, 129), 1.4f)) g.DrawPath(p, clip);
+                                }
+                                using (SolidBrush dot = new SolidBrush(Color.FromArgb(245, 16, 185, 129)))
+                                {
+                                    g.FillEllipse(dot, 31f, 31f, 11f, 11f);
+                                }
+                            }
+                            Array.Clear(imgBytes, 0, imgBytes.Length);
+                            return thumb;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // Crisp color-coded file-type mini-badge for unlocked Vault entries!
+            string tag = "FILE";
+            Color accent = Color.FromArgb(16, 185, 129);
+            if (ve.EntryKind == "DIR_ZIP") { tag = "DIR"; accent = Color.FromArgb(245, 158, 11); }
+            else if (ve.EntryKind == "APP") { tag = "APP"; accent = Color.FromArgb(10, 132, 255); }
+            else if (ext == ".pdf") { tag = "PDF"; accent = Color.FromArgb(239, 68, 68); }
+            else if (ext == ".mp4" || ext == ".mkv" || ext == ".avi" || ext == ".mov" || ext == ".wmv" || ext == ".webm") { tag = "VID"; accent = Color.FromArgb(255, 55, 95); }
+            else if (ext == ".mp3" || ext == ".wav" || ext == ".flac" || ext == ".m4a" || ext == ".ogg") { tag = "AUD"; accent = Color.FromArgb(48, 209, 88); }
+            else if (ext == ".zip" || ext == ".rar" || ext == ".7z" || ext == ".tar") { tag = "ZIP"; accent = Color.FromArgb(234, 179, 8); }
+            else if (ext == ".doc" || ext == ".docx" || ext == ".xls" || ext == ".xlsx" || ext == ".ppt" || ext == ".pptx") { tag = ext.TrimStart('.').ToUpperInvariant(); accent = Color.FromArgb(59, 130, 246); }
+            else if (FileIndexStore.PreviewableTextExts.Contains(ext)) { tag = "TXT"; accent = Color.FromArgb(148, 163, 184); }
+            else if (ext.Length > 1 && ext.Length <= 5) { tag = ext.TrimStart('.').ToUpperInvariant(); }
+
+            Bitmap badge = new Bitmap(44, 44);
+            using (Graphics g = Graphics.FromImage(badge))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                GraphicsHelper.FillAndStrokeRounded(g, 0.5f, 0.5f, 43f, 43f, 10f, Color.FromArgb(24, accent.R / 4, accent.G / 4, accent.B / 4), Color.FromArgb(150, accent), 1.2f);
+                using (Font f = new Font("Segoe UI", tag.Length >= 4 ? 7.4f : 8.5f, FontStyle.Bold))
+                {
+                    TextRenderer.DrawText(g, tag, f, new Rectangle(0, 6, 44, 24), accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                }
+                using (SolidBrush dot = new SolidBrush(Color.FromArgb(220, 16, 185, 129)))
+                {
+                    g.FillEllipse(dot, 32f, 32f, 8f, 8f);
+                }
+            }
+            return badge;
+        }
+
+        private static string DecodeBytesSmart(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return "";
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+                return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+                return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            try { return new UTF8Encoding(false, true).GetString(bytes); }
+            catch { return Encoding.GetEncoding(1256).GetString(bytes); }
+        }
+
+        private static string BuildZipListingText(byte[] zipBytes, bool isFolder)
+        {
+            StringBuilder sb = new StringBuilder();
+            using (MemoryStream ms = new MemoryStream(zipBytes))
+            using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                int files = 0;
+                long totalBytes = 0;
+                sb.AppendLine(isFolder
+                    ? L10n.T("📁 محتويات المجلد المشفّر داخل الخزنة:", "📁 Encrypted Folder Contents:")
+                    : L10n.T("🗜 محتويات الأرشيف المضغوط (.zip):", "🗜 Archive (.zip) Contents:"));
+                sb.AppendLine("────────────────────────────────────────");
+                for (int i = 0; i < za.Entries.Count && i < 180; i++)
+                {
+                    ZipArchiveEntry ze = za.Entries[i];
+                    if (string.IsNullOrEmpty(ze.Name))
+                    {
+                        sb.AppendLine("📂 " + ze.FullName);
+                    }
+                    else
+                    {
+                        files++;
+                        totalBytes += ze.Length;
+                        sb.AppendLine(string.Format("📄 {0}   ({1})", ze.FullName, FileIndexStore.FormatSize(ze.Length)));
+                    }
+                }
+                if (za.Entries.Count > 180)
+                    sb.AppendLine(string.Format(L10n.T("... و {0} عنصر آخر", "... and {0} more items"), za.Entries.Count - 180));
+                sb.AppendLine("────────────────────────────────────────");
+                sb.AppendLine(string.Format(L10n.T("الإجمالي: {0} ملف  •  {1}", "Total: {0} file(s)  •  {1}"), files, FileIndexStore.FormatSize(totalBytes)));
+            }
+            return sb.ToString();
+        }
+
+        private static string BuildOfficeDocPreviewText(byte[] docBytes, string ext)
+        {
+            StringBuilder sb = new StringBuilder();
+            using (MemoryStream ms = new MemoryStream(docBytes))
+            using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                List<string> xmlEntries = new List<string>();
+                if (ext == ".docx") xmlEntries.Add("word/document.xml");
+                else if (ext == ".xlsx") xmlEntries.Add("xl/sharedStrings.xml");
+                else if (ext == ".pptx")
+                {
+                    for (int i = 0; i < za.Entries.Count && xmlEntries.Count < 6; i++)
+                    {
+                        if (za.Entries[i].FullName.StartsWith("ppt/slides/slide", StringComparison.OrdinalIgnoreCase) &&
+                            za.Entries[i].FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                            xmlEntries.Add(za.Entries[i].FullName);
+                    }
+                }
+
+                for (int e = 0; e < xmlEntries.Count; e++)
+                {
+                    string targetNorm = xmlEntries[e].Replace('\\', '/');
+                    ZipArchiveEntry ze = null;
+                    for (int idx = 0; idx < za.Entries.Count; idx++)
+                    {
+                        string enNorm = (za.Entries[idx].FullName ?? "").Replace('\\', '/');
+                        if (string.Equals(enNorm, targetNorm, StringComparison.OrdinalIgnoreCase))
+                        {
+                            ze = za.Entries[idx];
+                            break;
+                        }
+                    }
+                    if (ze == null) continue;
+                    using (Stream s = ze.Open())
+                    using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
+                    {
+                        string xml = sr.ReadToEnd();
+                        // Fast zero-regex readable text extraction between XML tags
+                        xml = xml.Replace("</w:p>", "\r\n").Replace("</a:p>", "\r\n").Replace("</si>", "\r\n").Replace("<w:tab/>", "  ");
+                        bool inTag = false;
+                        int added = 0;
+                        for (int k = 0; k < xml.Length && added < 8000; k++)
+                        {
+                            char c = xml[k];
+                            if (c == '<') { inTag = true; continue; }
+                            if (c == '>') { inTag = false; continue; }
+                            if (!inTag) { sb.Append(c); added++; }
+                        }
+                        if (ext == ".pptx" && xmlEntries.Count > 1) sb.AppendLine("\r\n──────────");
+                    }
+                }
+            }
+            string txt = System.Net.WebUtility.HtmlDecode(sb.ToString()).Trim();
+            return txt.Length > 0 ? txt : L10n.T("المستند لا يحتوي نصاً قابلاً للعرض السريع — اضغط «▶ فتح بالبرنامج» لعرضه كاملاً.", "No quick-preview text found — click 'Open in App' to view fully.");
+        }
+
+        private void OpenVaultItemExternal(IndexedItem item)
+        {
+            if (item == null) return;
+            VaultEntry ve = _vault.GetEntryById(item.Path);
+            if (ve == null) return;
+            string tmpOut = _vault.DecryptEntryToTempFile(ve.Id);
+            if (!string.IsNullOrEmpty(tmpOut))
+            {
+                OpenPath(tmpOut);
+                ShowFlashStatus(L10n.T("🔓 فُكّ التشفير مؤقتاً بالبرنامج (يُمسح عند قفل الخزنة!)", "🔓 Opened decrypted copy (wiped on lock!)"), Color.FromArgb(16, 185, 129));
+            }
         }
 
         private void OpenQuickLook(IndexedItem item)
@@ -13011,13 +13320,43 @@ namespace EyeDock
             DisposePreviewBitmap();
 
             _previewTitleLbl.Text = item.Name ?? "";
-            bool isPinned = !string.IsNullOrEmpty(item.Path) && _store.GetPinnedSnapshot().Contains(item.Path);
-            _previewPinBtn.Text = isPinned ? L10n.T("📌 مثبّت ✓", "📌 Pinned ✓") : L10n.T("📌 تثبيت", "📌 Pin");
+            bool isVault = (item.ActionKind == CardActionKind.VaultItem);
+            if (_previewOpenBtn != null)
+            {
+                _previewOpenBtn.Text = isVault ? L10n.T("▶ فتح بالبرنامج", "▶ Open in App") : L10n.T("▶ فتح / نسخ", "▶ Open / Copy");
+                _previewOpenBtn.Invalidate();
+            }
+            if (_previewCopyBtn != null)
+            {
+                _previewCopyBtn.Text = isVault ? L10n.T("📋 نسخ المحتوى", "📋 Copy Content") : L10n.T("📎 نسخ مباشر", "📎 Direct Copy");
+                _previewCopyBtn.Invalidate();
+            }
+            if (_previewFolderBtn != null)
+            {
+                _previewFolderBtn.Text = isVault ? L10n.T("↩ استعادة...", "↩ Restore...") : L10n.T("📂 فتح المجلد", "📂 Open Folder");
+                _previewFolderBtn.Invalidate();
+            }
+            if (_previewPinBtn != null)
+            {
+                _previewPinBtn.Visible = !isVault;
+                if (!isVault)
+                {
+                    bool isPinned = !string.IsNullOrEmpty(item.Path) && _store.GetPinnedSnapshot().Contains(item.Path);
+                    _previewPinBtn.Text = isPinned ? L10n.T("📌 مثبّت ✓", "📌 Pinned ✓") : L10n.T("📌 تثبيت", "📌 Pin");
+                }
+            }
+            if (_previewShelfBtn != null)
+            {
+                _previewShelfBtn.Text = isVault ? L10n.T("🗑 حذف", "🗑 Delete") : L10n.T("🧲 للرف", "🧲 To Shelf");
+                _previewShelfBtn.BorderColor = isVault ? Color.FromArgb(160, ColDanger.R, ColDanger.G, ColDanger.B) : ColBorder;
+                _previewShelfBtn.TextColor = isVault ? Color.FromArgb(255, 165, 160) : ColText;
+                _previewShelfBtn.Invalidate();
+            }
 
             _previewPicBox.Visible = false;
             _previewTextBox.Visible = false;
 
-            if (item.ActionKind == CardActionKind.VaultItem)
+            if (isVault)
             {
                 VaultEntry ve = _vault.GetEntryById(item.Path);
                 if (ve == null)
@@ -13025,71 +13364,150 @@ namespace EyeDock
                     _previewTextBox.Text = L10n.T("تعذّر قراءة العنصر (قد تكون الخزنة مقفلة).", "Could not read item (Vault may be locked).");
                     _previewTextBox.Visible = true;
                 }
-                else if (ve.EntryKind == "IMAGE")
+                else
                 {
-                    try
+                    string ext = (Path.GetExtension(ve.Name) ?? "").ToLowerInvariant();
+                    DateTime addedDt = new DateTime(ve.AddedUtcTicks, DateTimeKind.Utc).ToLocalTime();
+
+                    if (ve.EntryKind == "IMAGE")
                     {
-                        byte[] imgBytes = _vault.DecryptEntryToMemory(ve.Id, 20 * 1024 * 1024);
-                        if (imgBytes != null)
+                        try
                         {
-                            using (MemoryStream ms = new MemoryStream(imgBytes))
-                            using (Image srcImg = Image.FromStream(ms, false, false))
+                            byte[] imgBytes = _vault.DecryptEntryToMemory(ve.Id, 50 * 1024 * 1024);
+                            if (imgBytes != null)
                             {
-                                _previewBitmap = new Bitmap(srcImg);
-                                _previewPicBox.Image = _previewBitmap;
-                                _previewPicBox.Visible = true;
-                                _previewMetaLbl.Text = string.Format(
-                                    L10n.T("🔐 صورة مشفّرة (فُكّت في الذاكرة فقط!)  •  {0} × {1} px  •  {2}",
-                                           "🔐 Encrypted image (memory-only preview!)  •  {0} × {1} px  •  {2}"),
-                                    srcImg.Width, srcImg.Height, FileIndexStore.FormatSize(ve.OriginalSize));
+                                using (MemoryStream ms = new MemoryStream(imgBytes))
+                                using (Image srcImg = Image.FromStream(ms, false, false))
+                                {
+                                    _previewBitmap = new Bitmap(srcImg);
+                                    _previewPicBox.Image = _previewBitmap;
+                                    _previewPicBox.Visible = true;
+                                    _previewMetaLbl.Text = string.Format(
+                                        L10n.T("🔐 صورة مشفّرة (معاينة في الذاكرة فقط!)  •  {0} × {1} px  •  {2}\r\nأُضيفت: {3:yyyy-MM-dd HH:mm}",
+                                               "🔐 Encrypted Image (memory-only!)  •  {0} × {1} px  •  {2}\r\nAdded: {3:yyyy-MM-dd HH:mm}"),
+                                        srcImg.Width, srcImg.Height, FileIndexStore.FormatSize(ve.OriginalSize), addedDt);
+                                }
+                                Array.Clear(imgBytes, 0, imgBytes.Length);
                             }
-                            Array.Clear(imgBytes, 0, imgBytes.Length);
+                            else
+                            {
+                                _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
+                                _previewPicBox.Visible = true;
+                                _previewMetaLbl.Text = L10n.T("صورة كبيرة جداً — اضغط «▶ فتح بالبرنامج» لعرضها", "Large image — click 'Open in App' to view");
+                            }
+                        }
+                        catch
+                        {
+                            _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
+                            _previewPicBox.Visible = true;
+                            _previewMetaLbl.Text = L10n.T("تعذّرت معاينة هذه الصورة (قد تكون صيغة غير مدعومة مثل HEIC/WEBP) — اضغط «▶ فتح بالبرنامج»", "Format not previewable inline — click 'Open in App'");
+                        }
+                    }
+                    else if (FileIndexStore.PreviewableTextExts.Contains(ext))
+                    {
+                        try
+                        {
+                            byte[] txtBytes = _vault.DecryptEntryToMemory(ve.Id, 4 * 1024 * 1024);
+                            if (txtBytes != null)
+                            {
+                                string text = DecodeBytesSmart(txtBytes);
+                                _previewTextBox.Text = text.Length > 24000 ? text.Substring(0, 24000) + "\r\n..." : text;
+                                Array.Clear(txtBytes, 0, txtBytes.Length);
+                            }
+                            else
+                            {
+                                _previewTextBox.Text = L10n.T("الملف كبير للمعاينة المباشرة — اضغط «▶ فتح بالبرنامج».", "File too large for inline preview — click 'Open in App'.");
+                            }
+                            _previewTextBox.Visible = true;
+                            _previewMetaLbl.Text = string.Format(
+                                L10n.T("🔐 ملف نصي مشفّر (معاينة في الذاكرة فقط!)  •  {0}  •  أُضيف: {1:yyyy-MM-dd HH:mm}",
+                                       "🔐 Encrypted Text (memory-only!)  •  {0}  •  Added: {1:yyyy-MM-dd HH:mm}"),
+                                FileIndexStore.FormatSize(ve.OriginalSize), addedDt);
+                        }
+                        catch
+                        {
+                            _previewTextBox.Text = L10n.T("تعذّرت قراءة الملف النصي المشفّر.", "Failed to read encrypted text file.");
+                            _previewTextBox.Visible = true;
+                        }
+                    }
+                    else if (ve.EntryKind == "DIR_ZIP" || ext == ".zip")
+                    {
+                        try
+                        {
+                            byte[] zBytes = _vault.DecryptEntryToMemory(ve.Id, 60 * 1024 * 1024);
+                            if (zBytes != null)
+                            {
+                                _previewTextBox.Text = BuildZipListingText(zBytes, ve.EntryKind == "DIR_ZIP");
+                                Array.Clear(zBytes, 0, zBytes.Length);
+                            }
+                            else
+                            {
+                                _previewTextBox.Text = L10n.T("الأرشيف كبير للمعاينة السريعة — اضغط «▶ فتح بالبرنامج» أو «↩ استعادة...».", "Archive too large for quick listing — click 'Open in App' or 'Restore...'.");
+                            }
+                            _previewTextBox.Visible = true;
+                            _previewMetaLbl.Text = string.Format(
+                                L10n.T("🔐 {0} مشفّر (AES-256)  •  الحجم: {1}  •  أُضيف: {2:yyyy-MM-dd HH:mm}",
+                                       "🔐 Encrypted {0} (AES-256)  •  Size: {1}  •  Added: {2:yyyy-MM-dd HH:mm}"),
+                                ve.EntryKind == "DIR_ZIP" ? L10n.T("مجلد", "Folder") : "ZIP",
+                                FileIndexStore.FormatSize(ve.OriginalSize), addedDt);
+                        }
+                        catch
+                        {
+                            _previewTextBox.Text = L10n.T("تعذّر استعراض محتوى الأرشيف.", "Failed to list archive contents.");
+                            _previewTextBox.Visible = true;
+                        }
+                    }
+                    else if (ext == ".docx" || ext == ".xlsx" || ext == ".pptx")
+                    {
+                        try
+                        {
+                            byte[] oBytes = _vault.DecryptEntryToMemory(ve.Id, 30 * 1024 * 1024);
+                            if (oBytes != null)
+                            {
+                                _previewTextBox.Text = BuildOfficeDocPreviewText(oBytes, ext);
+                                Array.Clear(oBytes, 0, oBytes.Length);
+                            }
+                            else
+                            {
+                                _previewTextBox.Text = L10n.T("المستند كبير للمعاينة النصية — اضغط «▶ فتح بالبرنامج».", "Document too large — click 'Open in App'.");
+                            }
+                            _previewTextBox.Visible = true;
+                            _previewMetaLbl.Text = string.Format(
+                                L10n.T("🔐 مستند Office مشفّر (معاينة نصية في الذاكرة!)  •  {0}  •  {1:yyyy-MM-dd HH:mm}",
+                                       "🔐 Encrypted Office Doc (memory-only preview!)  •  {0}  •  {1:yyyy-MM-dd HH:mm}"),
+                                FileIndexStore.FormatSize(ve.OriginalSize), addedDt);
+                        }
+                        catch
+                        {
+                            _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
+                            _previewPicBox.Visible = true;
+                            _previewMetaLbl.Text = L10n.T("اضغط «▶ فتح بالبرنامج» لعرض المستند كاملاً", "Click 'Open in App' to view document");
+                        }
+                    }
+                    else
+                    {
+                        // Real high-resolution Windows Shell preview thumbnail (video frame, PDF page 1, app icon!)
+                        string shellTarget = string.IsNullOrEmpty(ve.BlobFileName)
+                            ? ve.OriginalPath
+                            : _vault.DecryptEntryToTempFile(ve.Id);
+                        Bitmap shellPrev = !string.IsNullOrEmpty(shellTarget)
+                            ? ThumbnailProvider.ExtractLargePreview(shellTarget, 256)
+                            : null;
+                        if (shellPrev != null)
+                        {
+                            _previewBitmap = shellPrev;
+                            _previewPicBox.Image = _previewBitmap;
                         }
                         else
                         {
                             _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
-                            _previewPicBox.Visible = true;
-                            _previewMetaLbl.Text = L10n.T("صورة كبيرة — انقر فتح للعرض", "Large image — click Open to view");
                         }
-                    }
-                    catch
-                    {
-                        _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
                         _previewPicBox.Visible = true;
-                        _previewMetaLbl.Text = L10n.T("تعذرت معاينة الصورة المشفّرة", "Failed to preview encrypted image");
+                        _previewMetaLbl.Text = string.Format(
+                            L10n.T("🔐 عنصر مشفّر داخل الخزنة (AES-256)  •  الحجم: {0}  •  أُضيف: {1:yyyy-MM-dd HH:mm}\r\nاضغط «▶ فتح بالبرنامج» لتشغيله أو عرضه كاملاً (يُمسح عند قفل الخزنة!)",
+                                   "🔐 AES-256 Vault Item  •  Size: {0}  •  Added: {1:yyyy-MM-dd HH:mm}\r\nClick 'Open in App' to launch full viewer (temp wiped on lock!)"),
+                            FileIndexStore.FormatSize(ve.OriginalSize), addedDt);
                     }
-                }
-                else if (FileIndexStore.PreviewableTextExts.Contains(Path.GetExtension(ve.Name) ?? ""))
-                {
-                    try
-                    {
-                        byte[] txtBytes = _vault.DecryptEntryToMemory(ve.Id, 2 * 1024 * 1024);
-                        if (txtBytes != null)
-                        {
-                            _previewTextBox.Text = Encoding.UTF8.GetString(txtBytes);
-                            Array.Clear(txtBytes, 0, txtBytes.Length);
-                        }
-                        else
-                        {
-                            _previewTextBox.Text = L10n.T("الملف كبير للمعاينة المباشرة.", "File is too large for inline preview.");
-                        }
-                        _previewTextBox.Visible = true;
-                        _previewMetaLbl.Text = string.Format(L10n.T("🔐 ملف نصي مشفّر (AES-256)  •  {0}", "🔐 AES-256 Encrypted text  •  {0}"), FileIndexStore.FormatSize(ve.OriginalSize));
-                    }
-                    catch
-                    {
-                        _previewTextBox.Text = L10n.T("تعذرت قراءة الملف المشفّر.", "Failed to read encrypted file.");
-                        _previewTextBox.Visible = true;
-                    }
-                }
-                else
-                {
-                    _previewPicBox.Image = ThumbnailProvider.GetFallbackBadge("vault");
-                    _previewPicBox.Visible = true;
-                    _previewMetaLbl.Text = string.Format(
-                        L10n.T("🔐 عنصر مشفّر داخل الخزنة (AES-256)  •  الحجم: {0}\r\nالمسار الأصلي: {1}",
-                               "🔐 AES-256 Encrypted Vault Item  •  Size: {0}\r\nOriginal Path: {1}"),
-                        FileIndexStore.FormatSize(ve.OriginalSize), ve.OriginalPath ?? "");
                 }
             }
             else if (item.ActionKind == CardActionKind.NoteItem)
@@ -13712,6 +14130,7 @@ namespace EyeDock
         private void LockVaultAndRefresh()
         {
             _vault.LockVault();
+            ThumbnailProvider.ClearVaultCache();
             CloseQuickLook();
             UpdateCounts();
             if (_expanded && _activeCategory == "vault")
@@ -13925,7 +14344,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(eyesTabBtn);
 
             Label head = new Label();
-            head.Text = L10n.T("🎨 إعدادات الشكل — v8.0", "🎨 Appearance Settings — v8.0");
+            head.Text = L10n.T("🎨 إعدادات الشكل — v8.1", "🎨 Appearance Settings — v8.1");
             head.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
@@ -15580,6 +15999,51 @@ namespace EyeDock
         {
             if (item == null) return;
             _suppressClipboardUntilTicks = DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(500).Ticks;
+            if (item.ActionKind == CardActionKind.VaultItem)
+            {
+                VaultEntry ve = _vault.GetEntryById(item.Path);
+                if (ve == null) return;
+                try
+                {
+                    if (ve.EntryKind == "IMAGE")
+                    {
+                        byte[] imgBytes = _vault.DecryptEntryToMemory(ve.Id, 20 * 1024 * 1024);
+                        if (imgBytes != null)
+                        {
+                            using (MemoryStream ms = new MemoryStream(imgBytes))
+                            using (Image img = Image.FromStream(ms))
+                            {
+                                Clipboard.SetImage(img);
+                            }
+                            Array.Clear(imgBytes, 0, imgBytes.Length);
+                            ShowFlashStatus(L10n.T("📋 تم نسخ الصورة المشفّرة للحافظة ✓", "📋 Decrypted image copied ✓"), ColSuccess);
+                            return;
+                        }
+                    }
+                    else if (FileIndexStore.PreviewableTextExts.Contains((Path.GetExtension(ve.Name) ?? "").ToLowerInvariant()))
+                    {
+                        byte[] txtBytes = _vault.DecryptEntryToMemory(ve.Id, 4 * 1024 * 1024);
+                        if (txtBytes != null)
+                        {
+                            Clipboard.SetText(DecodeBytesSmart(txtBytes));
+                            Array.Clear(txtBytes, 0, txtBytes.Length);
+                            ShowFlashStatus(L10n.T("📋 تم نسخ النص المشفّر للحافظة ✓", "📋 Decrypted text copied ✓"), ColSuccess);
+                            return;
+                        }
+                    }
+                    string tmpCopy = _vault.DecryptEntryToTempFile(ve.Id);
+                    if (!string.IsNullOrEmpty(tmpCopy) && (File.Exists(tmpCopy) || Directory.Exists(tmpCopy)))
+                    {
+                        StringCollection sc = new StringCollection();
+                        sc.Add(tmpCopy);
+                        Clipboard.SetFileDropList(sc);
+                        ShowFlashStatus(L10n.T("📎 تم نسخ الملف (جاهز للصق Ctrl+V) ✓", "📎 Decrypted file copied (Ctrl+V ready) ✓"), ColSuccess);
+                    }
+                }
+                catch { }
+                return;
+            }
+
             try
             {
                 if (item.ActionKind == CardActionKind.ClipboardText ||
@@ -15615,17 +16079,16 @@ namespace EyeDock
             {
                 VaultEntry ve = _vault.GetEntryById(item.Path);
                 if (ve == null) return;
-                if (ve.EntryKind == "IMAGE" && ve.OriginalSize <= 20 * 1024 * 1024)
+                string ext = (Path.GetExtension(ve.Name) ?? "").ToLowerInvariant();
+                if ((ve.EntryKind == "IMAGE" && ve.OriginalSize <= 50 * 1024 * 1024) ||
+                    FileIndexStore.PreviewableTextExts.Contains(ext) ||
+                    ve.EntryKind == "DIR_ZIP" ||
+                    ext == ".zip" || ext == ".docx" || ext == ".xlsx" || ext == ".pptx")
                 {
                     OpenQuickLook(item);
                     return;
                 }
-                string tmpOut = _vault.DecryptEntryToTempFile(ve.Id);
-                if (!string.IsNullOrEmpty(tmpOut))
-                {
-                    OpenPath(tmpOut);
-                    ShowFlashStatus(L10n.T("🔓 فُكّ التشفير مؤقتاً للعرض (يُمسح عند قفل الخزنة!)", "🔓 Decrypted temporarily (wiped on lock!)"), Color.FromArgb(16, 185, 129));
-                }
+                OpenVaultItemExternal(item);
                 return;
             }
 
@@ -15865,6 +16328,7 @@ namespace EyeDock
             if (_multiClickResolveTimer != null) _multiClickResolveTimer.Stop();
             try { SystemEvents.SessionSwitch -= OnWindowsSessionSwitch; } catch { }
             if (_vault != null) _vault.LockVault();
+            ThumbnailProvider.ClearVaultCache();
             _store.StopRealtimeWatchers();
             DisposePreviewBitmap();
             if (_eyeOverlay != null && !_eyeOverlay.IsDisposed)
@@ -15929,7 +16393,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v8.0", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v8.1", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
