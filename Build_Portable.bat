@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableDelayedExpansion
-title EyeDock v6.2 - Build Portable EXE
+title EyeDock v6.3 - Build Portable EXE
 color 0A
 
 echo ============================================================
-echo        EyeDock v6.2 - Portable Builder (No Install)
+echo        EyeDock v6.3 - Portable Builder (No Install)
 echo ============================================================
 echo.
 

@@ -1,4 +1,4 @@
-﻿// EyeDock v6.2 - 22 Ultra-Real & Anime HD Living Eyes (Single or Paired) + Dynamic CPU Guard (C# 5.0 / .NET 4.x)
+﻿// EyeDock v6.3 - 22 Living Eyes HD (Single/Pair) + Bilingual AR/EN + Quick Notes + CPU Guard (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -33,7 +33,36 @@ using Microsoft.Win32;
 namespace EyeDock
 {
     // -----------------------------------------------------------------------
-    // Data Models & Settings (Backward-Compatible with v4.x)
+    // Lightweight Bilingual Localization Helper (Arabic RTL / English LTR)
+    // -----------------------------------------------------------------------
+
+    public static class L10n
+    {
+        public static string CurrentLang = "ar";
+
+        public static bool IsEn
+        {
+            get { return string.Equals(CurrentLang, "en", StringComparison.OrdinalIgnoreCase); }
+        }
+
+        public static RightToLeft Rtl
+        {
+            get { return IsEn ? RightToLeft.No : RightToLeft.Yes; }
+        }
+
+        public static string T(string ar, string en)
+        {
+            return IsEn ? en : ar;
+        }
+
+        public static void SetLanguage(string lang)
+        {
+            CurrentLang = string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ar";
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Data Models & Settings (Backward-Compatible with v4.x - v6.2)
     // -----------------------------------------------------------------------
 
     public enum CardActionKind
@@ -45,7 +74,8 @@ namespace EyeDock
         ClipboardFile = 4,
         CalcResult = 5,
         SystemCommand = 6,
-        WebUrl = 7
+        WebUrl = 7,
+        NoteItem = 8
     }
 
     [DataContract]
@@ -132,6 +162,32 @@ namespace EyeDock
     }
 
     [DataContract]
+    public class NoteEntry
+    {
+        [DataMember]
+        public string Id;
+
+        [DataMember]
+        public string Title;
+
+        [DataMember]
+        public string Content;
+
+        [DataMember]
+        public long TimestampUtcTicks;
+
+        [DataMember]
+        public int Usage;
+    }
+
+    [DataContract]
+    public class NotesPayload
+    {
+        [DataMember]
+        public List<NoteEntry> Entries;
+    }
+
+    [DataContract]
     public class ShelfPayload
     {
         [DataMember]
@@ -189,6 +245,12 @@ namespace EyeDock
         [DataMember]
         public bool InitializedPairV62;
 
+        [DataMember]
+        public string Language;
+
+        [DataMember]
+        public bool InitializedLangV63;
+
         public EyeSettings()
         {
             Shape = "real_human";
@@ -207,6 +269,8 @@ namespace EyeDock
             InitializedCpuV61 = true;
             EyeCount = 1;
             InitializedPairV62 = true;
+            Language = "ar";
+            InitializedLangV63 = true;
         }
 
         public void Normalize()
@@ -233,6 +297,13 @@ namespace EyeDock
                 EyeCount = 1;
                 InitializedPairV62 = true;
             }
+            if (!InitializedLangV63)
+            {
+                Language = "ar";
+                InitializedLangV63 = true;
+            }
+            if (!string.Equals(Language, "en", StringComparison.OrdinalIgnoreCase)) Language = "ar";
+            else Language = "en";
             if (EyeCount != 2) EyeCount = 1;
             if (CpuPauseThreshold < 10 || CpuPauseThreshold > 95) CpuPauseThreshold = 30;
             if (EyeCareMinutes < 5 || EyeCareMinutes > 120) EyeCareMinutes = 20;
@@ -243,14 +314,21 @@ namespace EyeDock
     {
         public string Key;
         public string Label;
+        public string EnLabel;
         public string Icon;
         public Color Accent;
         public Color GlowBg;
 
-        public CategoryMeta(string key, string label, string icon, Color accent, Color glowBg)
+        public string DisplayLabel
+        {
+            get { return L10n.IsEn ? EnLabel : Label; }
+        }
+
+        public CategoryMeta(string key, string label, string enLabel, string icon, Color accent, Color glowBg)
         {
             Key = key;
             Label = label;
+            EnLabel = enLabel;
             Icon = icon;
             Accent = accent;
             GlowBg = glowBg;
@@ -1148,6 +1226,37 @@ namespace EyeDock
             if (shape == "diamond") { color = Color.FromArgb(88, 205, 255); return true; }
             color = Color.Empty;
             return false;
+        }
+
+        public static string GetShapeLabel(string key, string arFallback)
+        {
+            if (!L10n.IsEn) return arFallback;
+            switch (key)
+            {
+                case "starlight": return "✨ Starlight";
+                case "lime_leaf": return "🌿 Lime";
+                case "teary": return "💧 Teary";
+                case "citrus": return "🍋 Citrus";
+                case "stoic": return "⚔️ Stoic";
+                case "sunset": return "🔥 Sunset";
+                case "honey": return "🍯 Honey";
+                case "real_human": return "✦ Real Human";
+                case "horror": return "🩸 Horror";
+                case "cute": return "💖 Cute";
+                case "falcon": return "🦅 Falcon";
+                case "diamond": return "💎 Diamond";
+                case "cat": return "🐱 Cat";
+                case "human": return "👁 Classic";
+                case "wolf": return "🐺 Wolf";
+                case "sharingan": return "🌀 Sharingan";
+                case "galaxy": return "🌌 Galaxy";
+                case "phoenix": return "🔥 Phoenix";
+                case "dragon": return "🐉 Dragon";
+                case "owl": return "🦉 Owl";
+                case "masonic": return "🔺 Pyramid";
+                case "cyber": return "🤖 Cyber";
+                default: return arFallback;
+            }
         }
 
         public static readonly KeyValuePair<string, Color>[] PresetColors = new KeyValuePair<string, Color>[]
@@ -4197,7 +4306,7 @@ namespace EyeDock
 
         private List<IndexedItem> _items = new List<IndexedItem>();
         private HashSet<string> _pinnedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private string _emptyMessage = "لا توجد عناصر مطابقة";
+        private string _emptyMessage = L10n.T("لا توجد عناصر مطابقة", "No matching items");
         private float _scrollY;
         private float _targetScrollY;
         private float _scrollbarAlpha;
@@ -4329,7 +4438,10 @@ namespace EyeDock
 
         private Rectangle GetPreviewBtnRect(float cardY)
         {
-            return new Rectangle(56, (int)cardY + 8, 25, 20);
+            int cardW = Width - 10;
+            return L10n.IsEn
+                ? new Rectangle(cardW - 81, (int)cardY + 8, 25, 20)
+                : new Rectangle(56, (int)cardY + 8, 25, 20);
         }
 
         private bool IsPreviewHit(int mx, int my, int idx)
@@ -4520,7 +4632,8 @@ namespace EyeDock
 
                 if (activeHighlight)
                 {
-                    using (GraphicsPath strip = GraphicsHelper.CreateRoundedRect(cardW - 3.5f, y + 12f, 3f, CardHeight - 24f, 1.5f))
+                    float stripX = L10n.IsEn ? 1.5f : (cardW - 3.5f);
+                    using (GraphicsPath strip = GraphicsHelper.CreateRoundedRect(stripX, y + 12f, 3f, CardHeight - 24f, 1.5f))
                     using (SolidBrush sBr = new SolidBrush(meta.Accent))
                     {
                         g.FillPath(sBr, strip);
@@ -4537,7 +4650,8 @@ namespace EyeDock
                          item.ActionKind == CardActionKind.SystemCommand ||
                          item.ActionKind == CardActionKind.WebUrl ||
                          item.ActionKind == CardActionKind.ClipboardText ||
-                         item.ActionKind == CardActionKind.ClipboardLink)
+                         item.ActionKind == CardActionKind.ClipboardLink ||
+                         item.ActionKind == CardActionKind.NoteItem)
                 {
                     thumb = ThumbnailProvider.GetFallbackBadge(item.Category);
                 }
@@ -4550,7 +4664,9 @@ namespace EyeDock
                         RequestThumbnailAsync(item);
                     }
                 }
-                g.DrawImage(thumb, cardW - 52f, y + 6f, 44f, 44f);
+                bool en = L10n.IsEn;
+                float thumbX = en ? 8f : (cardW - 52f);
+                g.DrawImage(thumb, thumbX, y + 6f, 44f, 44f);
 
                 // Rank / Pin / Usage badge
                 string badgeText = pinned
@@ -4558,7 +4674,8 @@ namespace EyeDock
                     : (item.ActionKind == CardActionKind.CalcResult ? "🧮"
                     : (item.ActionKind == CardActionKind.SystemCommand ? "⚡"
                     : (item.ActionKind == CardActionKind.WebUrl ? "🌐"
-                    : (item.Usage > 0 ? string.Format("★ {0}", item.Usage) : string.Format("#{0}", i + 1)))));
+                    : (item.ActionKind == CardActionKind.NoteItem ? "📝"
+                    : (item.Usage > 0 ? string.Format("★ {0}", item.Usage) : string.Format("#{0}", i + 1))))));
                 Color badgeColor = pinned
                     ? Color.FromArgb(245, 158, 11)
                     : (item.Usage > 0 || item.ActionKind != CardActionKind.NormalFile ? meta.Accent : ColMuted);
@@ -4566,16 +4683,18 @@ namespace EyeDock
                     ? Color.FromArgb(48, 245, 158, 11)
                     : Color.FromArgb(36, 38, 48);
 
-                GraphicsHelper.FillAndStrokeRounded(g, 9f, y + 8f, 44f, 20f, 8f, badgeBg, Color.FromArgb(75, badgeColor), 0.8f);
+                int badgeX = en ? (cardW - 53) : 9;
+                GraphicsHelper.FillAndStrokeRounded(g, badgeX, y + 8f, 44f, 20f, 8f, badgeBg, Color.FromArgb(75, badgeColor), 0.8f);
                 TextRenderer.DrawText(g, badgeText, _badgeFont,
-                    new Rectangle(9, (int)y + 8, 44, 20), badgeColor,
+                    new Rectangle(badgeX, (int)y + 8, 44, 20), badgeColor,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
                 // Quick-Look Eye button when hovered/selected
                 bool canPreview = item.ActionKind != CardActionKind.CalcResult &&
                                   item.ActionKind != CardActionKind.SystemCommand &&
                                   item.ActionKind != CardActionKind.WebUrl;
-                int leftContentStart = 60;
+                int leftContentStart = en ? 60 : 60;
+                int textW = cardW - 120;
                 if (activeHighlight && canPreview)
                 {
                     Rectangle pvRect = GetPreviewBtnRect(y);
@@ -4584,10 +4703,11 @@ namespace EyeDock
                     GraphicsHelper.FillAndStrokeRounded(g, pvRect.X, pvRect.Y, pvRect.Width, pvRect.Height, 7f, pvBg, Color.FromArgb(120, meta.Accent), 0.9f);
                     TextRenderer.DrawText(g, "👁", _metaFont, pvRect, Color.White,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                    leftContentStart = 86;
+                    if (!en) leftContentStart = 86;
+                    textW = cardW - 146;
                 }
 
-                // Extension / Kind tag pill on bottom-left
+                // Extension / Kind tag pill
                 string extTag = !string.IsNullOrEmpty(item.CustomExtBadge)
                     ? item.CustomExtBadge
                     : ((item.Path != null && item.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
@@ -4595,15 +4715,16 @@ namespace EyeDock
                         : (Directory.Exists(item.Path ?? "") ? "DIR" : (Path.GetExtension(item.Path ?? "") ?? "").TrimStart('.').ToUpperInvariant()));
                 if (extTag.Length > 0 && extTag.Length <= 6)
                 {
-                    GraphicsHelper.FillAndStrokeRounded(g, 9f, y + 32f, 44f, 16f, 6f, Color.FromArgb(28, meta.Accent.R, meta.Accent.G, meta.Accent.B), Color.FromArgb(55, meta.Accent), 0.7f);
+                    GraphicsHelper.FillAndStrokeRounded(g, badgeX, y + 32f, 44f, 16f, 6f, Color.FromArgb(28, meta.Accent.R, meta.Accent.G, meta.Accent.B), Color.FromArgb(55, meta.Accent), 0.7f);
                     TextRenderer.DrawText(g, extTag, _metaFont,
-                        new Rectangle(9, (int)y + 32, 44, 16), meta.Accent,
+                        new Rectangle(badgeX, (int)y + 32, 44, 16), meta.Accent,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
 
+                TextFormatFlags alignFlag = en ? TextFormatFlags.Left : TextFormatFlags.Right;
                 TextRenderer.DrawText(g, item.Name ?? "", _nameFont,
-                    new Rectangle(leftContentStart, (int)y + 7, cardW - leftContentStart - 60, 22), ColText,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                    new Rectangle(leftContentStart, (int)y + 7, textW, 22), ColText,
+                    alignFlag | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 
                 string sub;
                 if (!string.IsNullOrEmpty(item.CustomSubtitle))
@@ -4612,19 +4733,19 @@ namespace EyeDock
                 }
                 else if (item.Path != null && item.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
                 {
-                    sub = "تطبيق متجر ويندوز  •  تشغيل مباشر";
+                    sub = L10n.T("تطبيق متجر ويندوز  •  تشغيل مباشر", "Windows Store App  •  Direct Launch");
                 }
                 else
                 {
                     string dir = Path.GetDirectoryName(item.Path ?? "") ?? "";
                     if (dir.Length > 42) dir = "..." + dir.Substring(dir.Length - 39);
-                    string sizeLabel = Directory.Exists(item.Path ?? "") ? "مجلد" : FileIndexStore.FormatSize(item.Size);
+                    string sizeLabel = Directory.Exists(item.Path ?? "") ? L10n.T("مجلد", "Folder") : FileIndexStore.FormatSize(item.Size);
                     sub = string.Format("{0}  •  {1}", dir, sizeLabel);
                 }
 
                 TextRenderer.DrawText(g, sub, _metaFont,
                     new Rectangle(60, (int)y + 30, cardW - 120, 18), ColMuted,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                    alignFlag | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             }
 
             float maxScroll = MaxScroll();
@@ -4908,13 +5029,14 @@ namespace EyeDock
 
         public static readonly CategoryMeta[] Categories = new CategoryMeta[]
         {
-            new CategoryMeta("apps", "التطبيقات", "⚡", Color.FromArgb(10, 132, 255), Color.FromArgb(20, 38, 66)),
-            new CategoryMeta("images", "صور", "🖼", Color.FromArgb(191, 90, 242), Color.FromArgb(50, 24, 66)),
-            new CategoryMeta("video", "فيديو", "🎬", Color.FromArgb(255, 55, 95), Color.FromArgb(64, 22, 36)),
-            new CategoryMeta("audio", "صوت", "🎵", Color.FromArgb(48, 209, 88), Color.FromArgb(18, 52, 32)),
-            new CategoryMeta("docs", "ملفات", "📄", Color.FromArgb(255, 159, 10), Color.FromArgb(62, 40, 14)),
-            new CategoryMeta("shelf", "الرف", "🧲", Color.FromArgb(6, 182, 212), Color.FromArgb(14, 48, 58)),
-            new CategoryMeta("clipboard", "الحافظة", "📋", Color.FromArgb(244, 63, 94), Color.FromArgb(58, 20, 32))
+            new CategoryMeta("apps", "التطبيقات", "Apps", "⚡", Color.FromArgb(10, 132, 255), Color.FromArgb(20, 38, 66)),
+            new CategoryMeta("images", "صور", "Images", "🖼", Color.FromArgb(191, 90, 242), Color.FromArgb(50, 24, 66)),
+            new CategoryMeta("video", "فيديو", "Video", "🎬", Color.FromArgb(255, 55, 95), Color.FromArgb(64, 22, 36)),
+            new CategoryMeta("audio", "صوت", "Audio", "🎵", Color.FromArgb(48, 209, 88), Color.FromArgb(18, 52, 32)),
+            new CategoryMeta("docs", "ملفات", "Files", "📄", Color.FromArgb(255, 159, 10), Color.FromArgb(62, 40, 14)),
+            new CategoryMeta("shelf", "الرف", "Shelf", "🧲", Color.FromArgb(6, 182, 212), Color.FromArgb(14, 48, 58)),
+            new CategoryMeta("clipboard", "الحافظة", "Clipboard", "📋", Color.FromArgb(244, 63, 94), Color.FromArgb(58, 20, 32)),
+            new CategoryMeta("notes", "ملاحظات", "Notes", "📝", Color.FromArgb(234, 179, 8), Color.FromArgb(56, 44, 14))
         };
 
         private static readonly HashSet<string> AppExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -4982,6 +5104,7 @@ namespace EyeDock
         private HashSet<string> _pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private List<IndexedItem> _shelfItems = new List<IndexedItem>();
         private List<ClipboardEntry> _clipboardEntries = new List<ClipboardEntry>();
+        private List<NoteEntry> _notes = new List<NoteEntry>();
 
         private readonly List<FileSystemWatcher> _watchers = new List<FileSystemWatcher>();
         private readonly object _watchQueueLock = new object();
@@ -4995,6 +5118,7 @@ namespace EyeDock
         public string SettingsPath { get; private set; }
         public string ShelfPath { get; private set; }
         public string ClipboardPath { get; private set; }
+        public string NotesPath { get; private set; }
         public const int CurrentIndexVersion = 3;
         public int IndexVersion { get; private set; }
         public long LastScanUtcTicks { get; private set; }
@@ -5009,6 +5133,7 @@ namespace EyeDock
             SettingsPath = Path.Combine(DataDir, "settings.json");
             ShelfPath = Path.Combine(DataDir, "shelf.json");
             ClipboardPath = Path.Combine(DataDir, "clipboard.json");
+            NotesPath = Path.Combine(DataDir, "notes.json");
 
             for (int i = 0; i < 5; i++)
             {
@@ -5017,6 +5142,7 @@ namespace EyeDock
             Load();
             LoadShelf();
             LoadClipboard();
+            LoadNotes();
         }
 
         public static CategoryMeta GetCategoryMeta(string key)
@@ -5338,6 +5464,159 @@ namespace EyeDock
                 });
             }
             ThreadPool.QueueUserWorkItem(delegate { SaveClipboard(); });
+        }
+
+        // -- Simple Quick Notes Management --
+
+        private void LoadNotes()
+        {
+            if (!File.Exists(NotesPath)) return;
+            try
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(NotesPayload));
+                using (FileStream fs = File.OpenRead(NotesPath))
+                {
+                    NotesPayload p = ser.ReadObject(fs) as NotesPayload;
+                    if (p != null && p.Entries != null)
+                    {
+                        lock (_sync)
+                        {
+                            _notes = p.Entries;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void SaveNotes()
+        {
+            try
+            {
+                Directory.CreateDirectory(DataDir);
+                NotesPayload p = new NotesPayload();
+                lock (_sync)
+                {
+                    p.Entries = new List<NoteEntry>(_notes);
+                }
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(NotesPayload));
+                string tmp = NotesPath + ".tmp";
+                using (FileStream fs = File.Create(tmp))
+                {
+                    ser.WriteObject(fs, p);
+                }
+                if (File.Exists(NotesPath)) File.Delete(NotesPath);
+                File.Move(tmp, NotesPath);
+            }
+            catch { }
+        }
+
+        public NoteEntry AddNote(string title, string content)
+        {
+            string body = (content ?? "").Trim();
+            string cleanTitle = (title ?? "").Trim();
+            if (cleanTitle.Length == 0 && body.Length > 0)
+            {
+                string firstLine = body.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+                cleanTitle = firstLine.Length > 60 ? (firstLine.Substring(0, 57) + "...") : firstLine;
+            }
+            if (cleanTitle.Length == 0) cleanTitle = L10n.T("ملاحظة جديدة", "Untitled Note");
+
+            NoteEntry entry = new NoteEntry();
+            entry.Id = "note://" + Guid.NewGuid().ToString("N");
+            entry.Title = cleanTitle;
+            entry.Content = body;
+            entry.TimestampUtcTicks = DateTime.UtcNow.Ticks;
+            entry.Usage = 0;
+
+            lock (_sync)
+            {
+                _notes.Insert(0, entry);
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveNotes(); });
+            return entry;
+        }
+
+        public bool UpdateNote(string id, string title, string content)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            string body = (content ?? "").Trim();
+            string cleanTitle = (title ?? "").Trim();
+            if (cleanTitle.Length == 0 && body.Length > 0)
+            {
+                string firstLine = body.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+                cleanTitle = firstLine.Length > 60 ? (firstLine.Substring(0, 57) + "...") : firstLine;
+            }
+            if (cleanTitle.Length == 0) cleanTitle = L10n.T("ملاحظة جديدة", "Untitled Note");
+
+            bool found = false;
+            lock (_sync)
+            {
+                for (int i = 0; i < _notes.Count; i++)
+                {
+                    if (string.Equals(_notes[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _notes[i].Title = cleanTitle;
+                        _notes[i].Content = body;
+                        _notes[i].TimestampUtcTicks = DateTime.UtcNow.Ticks;
+                        NoteEntry moved = _notes[i];
+                        _notes.RemoveAt(i);
+                        _notes.Insert(0, moved);
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (found) ThreadPool.QueueUserWorkItem(delegate { SaveNotes(); });
+            return found;
+        }
+
+        public NoteEntry GetNoteById(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            lock (_sync)
+            {
+                for (int i = 0; i < _notes.Count; i++)
+                {
+                    if (string.Equals(_notes[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        NoteEntry n = _notes[i];
+                        NoteEntry copy = new NoteEntry();
+                        copy.Id = n.Id;
+                        copy.Title = n.Title;
+                        copy.Content = n.Content;
+                        copy.TimestampUtcTicks = n.TimestampUtcTicks;
+                        copy.Usage = n.Usage;
+                        return copy;
+                    }
+                }
+            }
+            return null;
+        }
+
+        public void RemoveNoteById(string noteId)
+        {
+            lock (_sync)
+            {
+                _notes.RemoveAll(delegate(NoteEntry e)
+                {
+                    return string.Equals(e.Id, noteId, StringComparison.OrdinalIgnoreCase);
+                });
+                _pinned.Remove(noteId);
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveNotes(); Save(); });
+        }
+
+        public void ClearUnpinnedNotes()
+        {
+            lock (_sync)
+            {
+                _notes.RemoveAll(delegate(NoteEntry e)
+                {
+                    return !_pinned.Contains(e.Id);
+                });
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveNotes(); });
         }
 
         private static string ClassifyTextSnippet(string s)
@@ -5814,7 +6093,7 @@ namespace EyeDock
                     item.ActionKind = CardActionKind.ClipboardFile;
                     item.Size = File.Exists(ce.Content) ? SafeFileLength(ce.Content) : 0;
                     item.CustomExtBadge = "FILE";
-                    item.CustomSubtitle = string.Format("ملف منسوخ  •  {0}  •  نقرة لنسخه مجدداً", timeTag);
+                    item.CustomSubtitle = string.Format(L10n.T("ملف منسوخ  •  {0}  •  نقرة لنسخه مجدداً", "Copied file  •  {0}  •  Click to copy again"), timeTag);
                     // Preserve pin capability via Path or Id
                     if (_pinned.Contains(ce.Id) && !_pinned.Contains(ce.Content)) _pinned.Add(ce.Content);
                 }
@@ -5826,20 +6105,50 @@ namespace EyeDock
                     if (ce.Kind == "COLOR")
                     {
                         item.ActionKind = CardActionKind.ClipboardColor;
-                        item.CustomSubtitle = string.Format("🎨 لون {0}  •  {1}  •  نقرة لنسخ الكود", ce.Content.Trim(), timeTag);
+                        item.CustomSubtitle = string.Format(L10n.T("🎨 لون {0}  •  {1}  •  نقرة لنسخ الكود", "🎨 Color {0}  •  {1}  •  Click to copy hex"), ce.Content.Trim(), timeTag);
                     }
                     else if (ce.Kind == "LINK")
                     {
                         item.ActionKind = CardActionKind.ClipboardLink;
-                        item.CustomSubtitle = string.Format("🌐 رابط محفوظ  •  {0}  •  يمين لفتحه بالمتصفح", timeTag);
+                        item.CustomSubtitle = string.Format(L10n.T("🌐 رابط محفوظ  •  {0}  •  يمين لفتحه بالمتصفح", "🌐 Saved link  •  {0}  •  Right-click to open"), timeTag);
                     }
                     else
                     {
                         item.ActionKind = CardActionKind.ClipboardText;
                         int chars = ce.Content != null ? ce.Content.Length : 0;
-                        item.CustomSubtitle = string.Format("{0} حرف  •  {1}  •  نقرة أو Enter للنسخ", chars, timeTag);
+                        item.CustomSubtitle = string.Format(L10n.T("{0} حرف  •  {1}  •  نقرة أو Enter للنسخ", "{0} chars  •  {1}  •  Click or Enter to copy"), chars, timeTag);
                     }
                 }
+                projected.Add(item);
+            }
+            return projected;
+        }
+
+        private List<IndexedItem> ProjectNotesItemsLocked()
+        {
+            List<IndexedItem> projected = new List<IndexedItem>(_notes.Count);
+            for (int i = 0; i < _notes.Count; i++)
+            {
+                NoteEntry ne = _notes[i];
+                IndexedItem item = new IndexedItem();
+                item.Name = ne.Title;
+                item.Path = ne.Id;
+                item.Category = "notes";
+                item.LastWriteUtcTicks = ne.TimestampUtcTicks;
+                item.Usage = ne.Usage;
+                item.ActionKind = CardActionKind.NoteItem;
+                item.ExtraPayload = ne.Content ?? "";
+                item.Size = item.ExtraPayload.Length;
+                item.CustomExtBadge = "NOTE";
+
+                DateTime localDt = new DateTime(ne.TimestampUtcTicks, DateTimeKind.Utc).ToLocalTime();
+                string timeTag = localDt.ToString("MMM dd HH:mm", CultureInfo.InvariantCulture);
+                string preview = item.ExtraPayload.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (preview.Length > 42) preview = preview.Substring(0, 39) + "...";
+                item.CustomSubtitle = preview.Length > 0
+                    ? string.Format(L10n.T("{0}  •  {1}", "{0}  •  {1}"), preview, timeTag)
+                    : string.Format(L10n.T("ملاحظة فارغة  •  {0}  •  نقرة للتعديل", "Empty note  •  {0}  •  Click to edit"), timeTag);
+
                 projected.Add(item);
             }
             return projected;
@@ -5871,6 +6180,7 @@ namespace EyeDock
                     }
                     pool.AddRange(_shelfItems);
                     pool.AddRange(ProjectClipboardItemsLocked());
+                    pool.AddRange(ProjectNotesItemsLocked());
                 }
                 else if (categoryKey == "shelf")
                 {
@@ -5880,6 +6190,10 @@ namespace EyeDock
                 {
                     pool.AddRange(ProjectClipboardItemsLocked());
                 }
+                else if (categoryKey == "notes")
+                {
+                    pool.AddRange(ProjectNotesItemsLocked());
+                }
                 else
                 {
                     List<IndexedItem> src;
@@ -5888,7 +6202,7 @@ namespace EyeDock
             }
 
             List<IndexedItem> result = new List<IndexedItem>();
-            bool hasDrive = !string.IsNullOrEmpty(driveFilter) && driveFilter != "ALL" && categoryKey != "clipboard";
+            bool hasDrive = !string.IsNullOrEmpty(driveFilter) && driveFilter != "ALL" && categoryKey != "clipboard" && categoryKey != "notes";
             bool hasExt = !string.IsNullOrEmpty(extFilter) && extFilter != "ALL" && categoryKey == "docs" && !searchAllCategories;
 
             for (int i = 0; i < pool.Count; i++)
@@ -5897,8 +6211,10 @@ namespace EyeDock
                 if (hasDrive)
                 {
                     bool isShellApp = !string.IsNullOrEmpty(it.Path) && it.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase);
-                    bool isClip = !string.IsNullOrEmpty(it.Path) && it.Path.StartsWith("clip://", StringComparison.OrdinalIgnoreCase);
-                    if (isClip) continue;
+                    bool isVirtual = !string.IsNullOrEmpty(it.Path) &&
+                                     (it.Path.StartsWith("clip://", StringComparison.OrdinalIgnoreCase) ||
+                                      it.Path.StartsWith("note://", StringComparison.OrdinalIgnoreCase));
+                    if (isVirtual) continue;
                     if (isShellApp)
                     {
                         if (!string.Equals(driveFilter, "C:", StringComparison.OrdinalIgnoreCase)) continue;
@@ -5944,11 +6260,7 @@ namespace EyeDock
                 bool pb = !string.IsNullOrEmpty(b.Path) && pinnedSnap.Contains(b.Path);
                 if (pa != pb) return pb.CompareTo(pa);
 
-                if (categoryKey == "clipboard" && !searchAllCategories && sortMode == SortMode.MostUsed)
-                {
-                    return b.LastWriteUtcTicks.CompareTo(a.LastWriteUtcTicks);
-                }
-                if (categoryKey == "shelf" && !searchAllCategories && sortMode == SortMode.MostUsed)
+                if ((categoryKey == "clipboard" || categoryKey == "shelf" || categoryKey == "notes") && !searchAllCategories && sortMode == SortMode.MostUsed)
                 {
                     return b.LastWriteUtcTicks.CompareTo(a.LastWriteUtcTicks);
                 }
@@ -5995,7 +6307,7 @@ namespace EyeDock
                 calc.ActionKind = CardActionKind.CalcResult;
                 calc.ExtraPayload = rawPlain;
                 calc.CustomExtBadge = "CALC";
-                calc.CustomSubtitle = string.Format("🧮 حاسبة فورية ({0})  •  اضغط Enter لنسخ النتيجة", rawTrim);
+                calc.CustomSubtitle = string.Format(L10n.T("🧮 حاسبة فورية ({0})  •  اضغط Enter لنسخ النتيجة", "🧮 Instant Calculator ({0})  •  Press Enter to copy"), rawTrim);
                 cards.Add(calc);
             }
 
@@ -6008,28 +6320,28 @@ namespace EyeDock
             {
                 string url = (q.StartsWith("http://") || q.StartsWith("https://")) ? rawTrim : ("https://" + rawTrim);
                 IndexedItem web = new IndexedItem();
-                web.Name = "فتح الرابط: " + rawTrim;
+                web.Name = L10n.T("فتح الرابط: ", "Open URL: ") + rawTrim;
                 web.Path = url;
                 web.Category = "apps";
                 web.ActionKind = CardActionKind.WebUrl;
                 web.ExtraPayload = url;
                 web.CustomExtBadge = "URL";
-                web.CustomSubtitle = "🌐 فتح الموقع مباشرة في متصفحك الافتراضي";
+                web.CustomSubtitle = L10n.T("🌐 فتح الموقع مباشرة في متصفحك الافتراضي", "🌐 Open directly in your default browser");
                 cards.Add(web);
             }
 
             // 3. Built-in Quick System Commands
-            AddMatchingCommand(cards, q, "cmd:snip", "✂️ التقاط لقطة شاشة فورية (Snipping)", "أداة قص الشاشة في ويندوز 11",
+            AddMatchingCommand(cards, q, "cmd:snip", L10n.T("✂️ التقاط لقطة شاشة فورية (Snipping)", "✂️ Instant Screenshot (Snipping Tool)"), L10n.T("أداة قص الشاشة في ويندوز 11", "Windows 11 screen capture tool"),
                 new string[] { "لقطة", "شاشة", "قص", "snip", "screenshot", "capture", ">" });
-            AddMatchingCommand(cards, q, "cmd:lock", "🔒 قفل شاشة الكمبيوتر فوراً (Lock PC)", "تأمين الجهاز بضغطة واحدة",
+            AddMatchingCommand(cards, q, "cmd:lock", L10n.T("🔒 قفل شاشة الكمبيوتر فوراً (Lock PC)", "🔒 Lock PC Screen Instantly"), L10n.T("تأمين الجهاز بضغطة واحدة", "Secure your computer in one click"),
                 new string[] { "قفل", "تأمين", "lock", ">" });
-            AddMatchingCommand(cards, q, "cmd:recycle", "🗑️ إفراغ سلة المحذوفات", "تنظيف الملفات المحذوفة وتوفير المساحة",
+            AddMatchingCommand(cards, q, "cmd:recycle", L10n.T("🗑️ إفراغ سلة المحذوفات", "🗑️ Empty Recycle Bin"), L10n.T("تنظيف الملفات المحذوفة وتوفير المساحة", "Clear deleted files and free up space"),
                 new string[] { "سلة", "محذوفات", "تنظيف", "recycle", "trash", ">" });
-            AddMatchingCommand(cards, q, "cmd:taskmgr", "📊 فتح مدير المهام (Task Manager)", "مراقبة المعالج والذاكرة والعمليات",
+            AddMatchingCommand(cards, q, "cmd:taskmgr", L10n.T("📊 فتح مدير المهام (Task Manager)", "📊 Open Task Manager"), L10n.T("مراقبة المعالج والذاكرة والعمليات", "Monitor CPU, memory, and processes"),
                 new string[] { "مدير", "مهام", "task", "taskmgr", ">" });
-            AddMatchingCommand(cards, q, "cmd:settings", "⚙️ فتح إعدادات ويندوز 11", "الوصول السريع لإعدادات النظام",
+            AddMatchingCommand(cards, q, "cmd:settings", L10n.T("⚙️ فتح إعدادات ويندوز 11", "⚙️ Open Windows Settings"), L10n.T("الوصول السريع لإعدادات النظام", "Quick access to system settings"),
                 new string[] { "اعدادات", "إعدادات", "settings", ">" });
-            AddMatchingCommand(cards, q, "cmd:eyecare", "👁️ تفعيل راحة العين الآن (20 ثانية)", "تشغيل مؤقت راحة البصر 20-20-20 فوراً",
+            AddMatchingCommand(cards, q, "cmd:eyecare", L10n.T("👁️ تفعيل راحة العين الآن (20 ثانية)", "👁️ Start Eye Care Break Now (20s)"), L10n.T("تشغيل مؤقت راحة البصر 20-20-20 فوراً", "Start the 20-20-20 eye rest timer right away"),
                 new string[] { "راحة", "عين", "eyecare", "break", ">" });
 
             return cards;
@@ -6087,26 +6399,26 @@ namespace EyeDock
             if (!explicitYoutube)
             {
                 IndexedItem gCard = new IndexedItem();
-                gCard.Name = string.Format("البحث في Google عن: \"{0}\"", searchTerm);
+                gCard.Name = string.Format(L10n.T("البحث في Google عن: \"{0}\"", "Search Google for: \"{0}\""), searchTerm);
                 gCard.Path = "https://www.google.com/search?q=" + escaped;
                 gCard.Category = "apps";
                 gCard.ActionKind = CardActionKind.WebUrl;
                 gCard.ExtraPayload = gCard.Path;
                 gCard.CustomExtBadge = "WEB";
-                gCard.CustomSubtitle = "🌐 فتح نتائج بحث Google مباشرة في المتصفح";
+                gCard.CustomSubtitle = L10n.T("🌐 فتح نتائج بحث Google مباشرة في المتصفح", "🌐 Open Google search results in your browser");
                 cards.Add(gCard);
             }
 
             if (!explicitGoogle)
             {
                 IndexedItem ytCard = new IndexedItem();
-                ytCard.Name = string.Format("البحث في YouTube عن: \"{0}\"", searchTerm);
+                ytCard.Name = string.Format(L10n.T("البحث في YouTube عن: \"{0}\"", "Search YouTube for: \"{0}\""), searchTerm);
                 ytCard.Path = "https://www.youtube.com/results?search_query=" + escaped;
                 ytCard.Category = "video";
                 ytCard.ActionKind = CardActionKind.WebUrl;
                 ytCard.ExtraPayload = ytCard.Path;
                 ytCard.CustomExtBadge = "YT";
-                ytCard.CustomSubtitle = "▶️ فتح نتائج بحث YouTube مباشرة في المتصفح";
+                ytCard.CustomSubtitle = L10n.T("▶️ فتح نتائج بحث YouTube مباشرة في المتصفح", "▶️ Open YouTube search results in your browser");
                 cards.Add(ytCard);
             }
 
@@ -6124,6 +6436,7 @@ namespace EyeDock
                 }
                 counts["shelf"] = _shelfItems.Count;
                 counts["clipboard"] = _clipboardEntries.Count;
+                counts["notes"] = _notes.Count;
             }
             return counts;
         }
@@ -6173,7 +6486,7 @@ namespace EyeDock
 
                 try
                 {
-                    if (onProgress != null) onProgress("جاري فحص تطبيقات ويندوز والمتجر...");
+                    if (onProgress != null) onProgress(L10n.T("جاري فحص تطبيقات ويندوز والمتجر...", "Scanning Windows & Store apps..."));
                     ScanWindowsStartApps(collected, seenAppNames, seenPaths);
                     string[] shortcutRoots = new string[]
                     {
@@ -6190,7 +6503,7 @@ namespace EyeDock
                             ScanTree(sr, collected, seenAppNames, seenPaths, true, 5, false);
                     }
 
-                    if (onProgress != null) onProgress("جاري فحص مجلداتك الشخصية...");
+                    if (onProgress != null) onProgress(L10n.T("جاري فحص مجلداتك الشخصية...", "Scanning personal folders..."));
                     string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                     string[] userRoots = new string[]
                     {
@@ -6218,7 +6531,7 @@ namespace EyeDock
 
                         _runGate.Wait();
                         string root = d.RootDirectory.FullName;
-                        if (onProgress != null) onProgress(string.Format("جاري فحص القرص {0}", root));
+                        if (onProgress != null) onProgress(string.Format(L10n.T("جاري فحص القرص {0}", "Scanning drive {0}"), root));
                         ScanTree(root, collected, seenAppNames, seenPaths, false, 9, false);
                     }
 
@@ -6555,7 +6868,7 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v6.2 Ultra-Real & Anime HD Dynamic Island Form
+    // Main Living EyeDock v6.3 Bilingual HD Living Eyes + Quick Notes + CPU Guard Form
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
@@ -6591,6 +6904,24 @@ namespace EyeDock
             new KeyValuePair<string, int>("85%", 85),
             new KeyValuePair<string, int>("معطّل", 0)
         };
+
+        private static string GetScaleLabel(float val, string arFallback)
+        {
+            if (!L10n.IsEn) return arFallback;
+            if (Math.Abs(val - 0.46f) < 0.02f) return "Micro 2x";
+            if (Math.Abs(val - 0.62f) < 0.02f) return "Compact";
+            if (Math.Abs(val - 0.80f) < 0.02f) return "Small";
+            if (Math.Abs(val - 1.00f) < 0.02f) return "Normal";
+            if (Math.Abs(val - 1.22f) < 0.02f) return "Large";
+            if (Math.Abs(val - 1.45f) < 0.02f) return "Ultra HD ✦";
+            return arFallback;
+        }
+
+        private static string GetCpuPresetLabel(int val, string arFallback)
+        {
+            if (val == 0) return L10n.T("معطّل", "Off");
+            return arFallback;
+        }
 
         private static readonly int[] CpuTrayMenuValues = new int[] { 0, 20, 30, 40, 50, 60, 70, 80, 90 };
 
@@ -6633,6 +6964,19 @@ namespace EyeDock
         private PillButton _previewPinBtn;
         private IndexedItem _previewItem;
         private Bitmap _previewBitmap;
+
+        private SmoothPanel _noteEditorOverlay;
+        private TextBox _noteTitleBox;
+        private TextBox _noteBodyBox;
+        private Label _noteMetaLbl;
+        private PillButton _notePinBtn;
+        private PillButton _noteDeleteBtn;
+        private string _editingNoteId;
+
+        public bool RestartForLanguage { get; private set; }
+        public bool ReopenStudioAfterRestart { get; private set; }
+        public string ReopenCategoryAfterRestart { get; private set; }
+        private bool _cleanedUp;
 
         private VirtualCardList _cardList;
         private FlowLayoutPanel _filterBar;
@@ -6836,7 +7180,7 @@ namespace EyeDock
                 }
                 else
                 {
-                    _studioCpuBadge.Text = "معطّل";
+                    _studioCpuBadge.Text = L10n.T("معطّل", "Off");
                     _studioCpuBadge.ForeColor = Color.FromArgb(245, 158, 11);
                 }
             }
@@ -6848,33 +7192,51 @@ namespace EyeDock
             {
                 if (_monitor.LastPauseWasGame)
                 {
-                    SetTrayText("EyeDock v6.2 (متوقف: وضع اللعب)");
+                    SetTrayText(L10n.T("EyeDock v6.3 (متوقف: وضع اللعب)", "EyeDock v6.3 (Paused: Game Mode)"));
                 }
                 else if (_monitor.LastPauseWasCpu)
                 {
-                    SetTrayText(string.Format("EyeDock v6.2 (متوقف: CPU {0}% ≥ {1}%)", cpu, _eyeSettings.CpuPauseThreshold));
+                    SetTrayText(string.Format(L10n.T("EyeDock v6.3 (متوقف: CPU {0}% ≥ {1}%)", "EyeDock v6.3 (Paused: CPU {0}% ≥ {1}%)"), cpu, _eyeSettings.CpuPauseThreshold));
                 }
                 else
                 {
-                    SetTrayText("EyeDock v6.2 (متوقف مؤقتاً)");
+                    SetTrayText(L10n.T("EyeDock v6.3 (متوقف مؤقتاً)", "EyeDock v6.3 (Paused)"));
                 }
             }
             else
             {
-                SetTrayText(string.Format("EyeDock v6.2 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                SetTrayText(string.Format("EyeDock v6.3 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
                 if (!_store.IsScanning && _statusLabel != null)
                 {
                     if (_eyeSettings.CpuGuardEnabled)
                     {
-                        _statusLabel.Text = string.Format("جاهز • CPU {0}% / حد {1}% • RAM {2}%", cpu, _eyeSettings.CpuPauseThreshold, ram);
+                        _statusLabel.Text = string.Format(L10n.T("جاهز • CPU {0}% / حد {1}% • RAM {2}%", "Ready • CPU {0}% / Max {1}% • RAM {2}%"), cpu, _eyeSettings.CpuPauseThreshold, ram);
                     }
                     else
                     {
-                        _statusLabel.Text = string.Format("جاهز • CPU {0}% (حر) • RAM {1}%", cpu, ram);
+                        _statusLabel.Text = string.Format(L10n.T("جاهز • CPU {0}% (حر) • RAM {1}%", "Ready • CPU {0}% (Free) • RAM {1}%"), cpu, ram);
                     }
                     _statusLabel.ForeColor = ColMuted;
                 }
             }
+        }
+
+        private void SwitchLanguage(string lang)
+        {
+            string target = string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ar";
+            if (string.Equals(_eyeSettings.Language, target, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(L10n.CurrentLang, target, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _eyeSettings.Language = target;
+            _eyeSettings.InitializedLangV63 = true;
+            _store.SaveSettings(_eyeSettings);
+            L10n.SetLanguage(target);
+
+            ReopenStudioAfterRestart = _customizeOpen;
+            ReopenCategoryAfterRestart = _activeCategory;
+            RestartForLanguage = true;
+            Close();
         }
 
         protected override CreateParams CreateParams
@@ -6888,14 +7250,17 @@ namespace EyeDock
             }
         }
 
-        public EyeDockForm()
+        public EyeDockForm() : this(false, null) { }
+
+        public EyeDockForm(bool reopenStudio, string reopenCategory)
         {
             _store = new FileIndexStore();
             _monitor = new SystemMonitor();
             _eyeSettings = _store.LoadSettings();
+            L10n.SetLanguage(_eyeSettings.Language);
             SyncMonitorSettings();
 
-            Text = "EyeDock v6.2";
+            Text = "EyeDock v6.3";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -6965,6 +7330,19 @@ namespace EyeDock
                 UpdateCounts();
                 RebuildFilterChips();
             }
+
+            if (reopenStudio)
+            {
+                BeginInvoke((MethodInvoker)delegate { if (!IsDisposed) OpenCustomizePanel(); });
+            }
+            else if (!string.IsNullOrEmpty(reopenCategory))
+            {
+                string catCopy = reopenCategory;
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (!IsDisposed) { ExpandBar(); ShowCategory(catCopy); }
+                });
+            }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -6989,7 +7367,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            SetTrayText(string.Format("EyeDock v6.2 ({0} للبحث السريع)", _activeHotkeyLabel));
+            SetTrayText(string.Format(L10n.T("EyeDock v6.3 ({0} للبحث السريع)", "EyeDock v6.3 ({0} quick search)"), _activeHotkeyLabel));
         }
 
         protected override void WndProc(ref Message m)
@@ -7064,6 +7442,21 @@ namespace EyeDock
         {
             if (_expanded)
             {
+                if (_noteEditorOverlay != null && _noteEditorOverlay.Visible)
+                {
+                    if (keyData == Keys.Escape)
+                    {
+                        CloseNoteEditor();
+                        return true;
+                    }
+                    if (keyData == (Keys.Control | Keys.S))
+                    {
+                        SaveNoteFromEditor();
+                        return true;
+                    }
+                    return base.ProcessCmdKey(ref msg, keyData);
+                }
+
                 if (keyData == Keys.Escape)
                 {
                     if (_previewOverlay != null && _previewOverlay.Visible)
@@ -7120,7 +7513,7 @@ namespace EyeDock
                         if (sel != null && !string.IsNullOrEmpty(sel.Path))
                         {
                             bool nowPin = _store.TogglePin(sel.Path);
-                            ShowFlashStatus(nowPin ? "📌 تم التثبيت في الأعلى ✓" : "تم إلغاء التثبيت", ColSuccess);
+                            ShowFlashStatus(nowPin ? L10n.T("📌 تم التثبيت في الأعلى ✓", "📌 Pinned to top ✓") : L10n.T("تم إلغاء التثبيت", "Unpinned"), ColSuccess);
                             RenderList();
                         }
                         return true;
@@ -7138,7 +7531,7 @@ namespace EyeDock
                         {
                             _store.AddPathsToShelf(new string[] { sel.Path });
                             UpdateCounts();
-                            ShowFlashStatus("🧲 تمت الإضافة إلى الرف السريع ✓", ColCyan);
+                            ShowFlashStatus(L10n.T("🧲 تمت الإضافة إلى الرف السريع ✓", "🧲 Added to Drop Shelf ✓"), ColCyan);
                         }
                         return true;
                     }
@@ -7179,7 +7572,7 @@ namespace EyeDock
                     ExpandBar();
                     ShowCategory("shelf");
                 }
-                ShowFlashStatus("🧲 أفلت الملفات هنا لحفظها في الرف السريع!", ColCyan);
+                ShowFlashStatus(L10n.T("🧲 أفلت الملفات هنا لحفظها في الرف السريع!", "🧲 Drop files here to keep them on the Shelf!"), ColCyan);
                 RefreshEyeOverlay();
             }
             else
@@ -7230,7 +7623,7 @@ namespace EyeDock
                         TriggerBlink();
                         ShowCategory("shelf");
                         RenderList();
-                        ShowFlashStatus(string.Format("🧲 تمت إضافة {0} إلى الرف السريع ✓", count), ColCyan);
+                        ShowFlashStatus(string.Format(L10n.T("🧲 تمت إضافة {0} إلى الرف السريع ✓", "🧲 Added {0} item(s) to Drop Shelf ✓"), count), ColCyan);
                     }
                 }
                 else if (e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text))
@@ -7242,7 +7635,7 @@ namespace EyeDock
                         TriggerBlink();
                         ShowCategory("clipboard");
                         RenderList();
-                        ShowFlashStatus("📋 تم حفظ النص في الحافظة الذكية ✓", ColSuccess);
+                        ShowFlashStatus(L10n.T("📋 تم حفظ النص في الحافظة الذكية ✓", "📋 Saved text to Smart Clipboard ✓"), ColSuccess);
                     }
                 }
             }
@@ -7264,11 +7657,11 @@ namespace EyeDock
                 if (_eyeCareBreakRemaining <= 0)
                 {
                     DismissEyeCareBreak();
-                    ShowFlashStatus("✨ انتهت استراحة العين — دمت بصحة!", ColSuccess);
+                    ShowFlashStatus(L10n.T("✨ انتهت استراحة العين — دمت بصحة!", "✨ Eye break finished — stay healthy!"), ColSuccess);
                 }
                 else
                 {
-                    _eyeCareLabel.Text = string.Format("👁️ راحة للعين (20-20-20): انظر لبعيد لمدة {0} ثانية ✨", _eyeCareBreakRemaining);
+                    _eyeCareLabel.Text = string.Format(L10n.T("👁️ راحة للعين (20-20-20): انظر لبعيد لمدة {0} ثانية ✨", "👁️ Eye Care (20-20-20): Look 20ft away for {0}s ✨"), _eyeCareBreakRemaining);
                     if (_eyeCareBreakRemaining % 4 == 0) TriggerBlink();
                 }
                 return;
@@ -7289,7 +7682,7 @@ namespace EyeDock
             _eyeCareElapsedSeconds = 0;
             _eyeCareBreakActive = true;
             _eyeCareBreakRemaining = 20;
-            _eyeCareLabel.Text = "👁️ راحة للعين (20-20-20): انظر لبعيد لمدة 20 ثانية ✨";
+            _eyeCareLabel.Text = L10n.T("👁️ راحة للعين (20-20-20): انظر لبعيد لمدة 20 ثانية ✨", "👁️ Eye Care (20-20-20): Look 20ft away for 20s ✨");
             Opacity = 1.0;
             TriggerBlink();
             UpdateLayoutBounds();
@@ -7307,23 +7700,34 @@ namespace EyeDock
         private void BuildMenusAndTray()
         {
             _eyeMenu = new ContextMenuStrip();
-            _eyeMenu.RightToLeft = RightToLeft.Yes;
-            _eyeMenu.Items.Add("🎨 استوديو تخصيص العين والإعدادات", null, delegate { OpenCustomizePanel(); });
+            _eyeMenu.RightToLeft = L10n.Rtl;
+            _eyeMenu.Items.Add(L10n.T("🎨 استوديو تخصيص العين والإعدادات", "🎨 Eye Studio & Settings"), null, delegate { OpenCustomizePanel(); });
 
-            ToolStripMenuItem pairSubMenu = new ToolStripMenuItem("👀 عدد العيون (عين / عينان)");
-            ToolStripMenuItem oneEyeItem = new ToolStripMenuItem("👁 عين واحدة");
+            ToolStripMenuItem langSubMenu = new ToolStripMenuItem(L10n.T("🌐 اللغة / Language", "🌐 Language / اللغة"));
+            ToolStripMenuItem arLangItem = new ToolStripMenuItem("العربية (Arabic - RTL)");
+            arLangItem.Checked = !L10n.IsEn;
+            arLangItem.Click += delegate { SwitchLanguage("ar"); };
+            ToolStripMenuItem enLangItem = new ToolStripMenuItem("English (LTR)");
+            enLangItem.Checked = L10n.IsEn;
+            enLangItem.Click += delegate { SwitchLanguage("en"); };
+            langSubMenu.DropDownItems.Add(arLangItem);
+            langSubMenu.DropDownItems.Add(enLangItem);
+            _eyeMenu.Items.Add(langSubMenu);
+
+            ToolStripMenuItem pairSubMenu = new ToolStripMenuItem(L10n.T("👀 عدد العيون (عين / عينان)", "👀 Eye Count (1 / 2)"));
+            ToolStripMenuItem oneEyeItem = new ToolStripMenuItem(L10n.T("👁 عين واحدة", "👁 Single Eye"));
             oneEyeItem.Tag = 1;
             oneEyeItem.Click += delegate { ApplyEyeCount(1); };
-            ToolStripMenuItem twoEyesItem = new ToolStripMenuItem("👀 عينان متناسقتان");
+            ToolStripMenuItem twoEyesItem = new ToolStripMenuItem(L10n.T("👀 عينان متناسقتان", "👀 Paired Eyes"));
             twoEyesItem.Tag = 2;
             twoEyesItem.Click += delegate { ApplyEyeCount(2); };
             pairSubMenu.DropDownItems.Add(oneEyeItem);
             pairSubMenu.DropDownItems.Add(twoEyesItem);
 
-            ToolStripMenuItem sizeSubMenu = new ToolStripMenuItem("📏 حجم العين (تصغير / تكبير)");
+            ToolStripMenuItem sizeSubMenu = new ToolStripMenuItem(L10n.T("📏 حجم العين (تصغير / تكبير)", "📏 Eye Size"));
             for (int si = 0; si < EyeScalePresets.Length; si++)
             {
-                string sLabel = EyeScalePresets[si].Key;
+                string sLabel = GetScaleLabel(EyeScalePresets[si].Value, EyeScalePresets[si].Key);
                 float sVal = EyeScalePresets[si].Value;
                 ToolStripMenuItem sItem = new ToolStripMenuItem(sLabel);
                 sItem.Tag = sVal;
@@ -7331,27 +7735,31 @@ namespace EyeDock
                 sizeSubMenu.DropDownItems.Add(sItem);
             }
 
-            ToolStripMenuItem cpuSubMenu = new ToolStripMenuItem("⚙ حد توقف المعالج (CPU)");
+            ToolStripMenuItem cpuSubMenu = new ToolStripMenuItem(L10n.T("⚙ حد توقف المعالج (CPU)", "⚙ CPU Auto-Pause Limit"));
             for (int ci = 0; ci < CpuTrayMenuValues.Length; ci++)
             {
                 int cVal = CpuTrayMenuValues[ci];
-                string cLabel = cVal == 0 ? "معطّل (لا يتوقف بالمعالج)" : string.Format("توقف عند {0}%", cVal);
+                string cLabel = cVal == 0
+                    ? L10n.T("معطّل (لا يتوقف بالمعالج)", "Disabled (never pause on CPU)")
+                    : string.Format(L10n.T("توقف عند {0}%", "Pause at {0}%"), cVal);
                 ToolStripMenuItem cItem = new ToolStripMenuItem(cLabel);
                 cItem.Tag = cVal;
                 cItem.Click += delegate { ApplyCpuThreshold(cVal); };
                 cpuSubMenu.DropDownItems.Add(cItem);
             }
             cpuSubMenu.DropDownItems.Add(new ToolStripSeparator());
-            cpuSubMenu.DropDownItems.Add("زيادة الحد (+5%)", null, delegate { AdjustCpuThreshold(5); });
-            cpuSubMenu.DropDownItems.Add("تقليل الحد (−5%)", null, delegate { AdjustCpuThreshold(-5); });
+            cpuSubMenu.DropDownItems.Add(L10n.T("زيادة الحد (+5%)", "Raise limit (+5%)"), null, delegate { AdjustCpuThreshold(5); });
+            cpuSubMenu.DropDownItems.Add(L10n.T("تقليل الحد (−5%)", "Lower limit (−5%)"), null, delegate { AdjustCpuThreshold(-5); });
 
             _eyeMenu.Opening += delegate
             {
+                arLangItem.Checked = !L10n.IsEn;
+                enLangItem.Checked = L10n.IsEn;
                 oneEyeItem.Checked = _eyeSettings.EyeCount != 2;
                 twoEyesItem.Checked = _eyeSettings.EyeCount == 2;
                 pairSubMenu.Text = _eyeSettings.EyeCount == 2
-                    ? "👀 عدد العيون (عينان)"
-                    : "👀 عدد العيون (عين واحدة)";
+                    ? L10n.T("👀 عدد العيون (عينان)", "👀 Eye Count (Paired)")
+                    : L10n.T("👀 عدد العيون (عين واحدة)", "👀 Eye Count (Single)");
 
                 for (int si = 0; si < sizeSubMenu.DropDownItems.Count; si++)
                 {
@@ -7372,57 +7780,79 @@ namespace EyeDock
                     }
                 }
                 cpuSubMenu.Text = _eyeSettings.CpuGuardEnabled
-                    ? string.Format("⚙ حد توقف المعالج (CPU: {0}%)", _eyeSettings.CpuPauseThreshold)
-                    : "⚙ حد توقف المعالج (CPU: معطّل)";
+                    ? string.Format(L10n.T("⚙ حد توقف المعالج (CPU: {0}%)", "⚙ CPU Auto-Pause (Limit: {0}%)"), _eyeSettings.CpuPauseThreshold)
+                    : L10n.T("⚙ حد توقف المعالج (CPU: معطّل)", "⚙ CPU Auto-Pause (Off)");
             };
             _eyeMenu.Items.Add(pairSubMenu);
             _eyeMenu.Items.Add(sizeSubMenu);
             _eyeMenu.Items.Add(cpuSubMenu);
 
-            _eyeMenu.Items.Add("🧲 فتح الرف السريع (Drop Shelf)", null, delegate { ExpandBar(); ShowCategory("shelf"); });
-            _eyeMenu.Items.Add("📋 فتح الحافظة الذكية", null, delegate { ExpandBar(); ShowCategory("clipboard"); });
-            _eyeMenu.Items.Add("👁️ استراحة راحة العين الآن (20 ثانية)", null, delegate { StartEyeCareBreak(); });
+            _eyeMenu.Items.Add(L10n.T("🧲 فتح الرف السريع (Drop Shelf)", "🧲 Open Drop Shelf"), null, delegate { ExpandBar(); ShowCategory("shelf"); });
+            _eyeMenu.Items.Add(L10n.T("📋 فتح الحافظة الذكية", "📋 Open Smart Clipboard"), null, delegate { ExpandBar(); ShowCategory("clipboard"); });
+            _eyeMenu.Items.Add(L10n.T("📝 فتح الملاحظات السريعة", "📝 Open Quick Notes"), null, delegate { ExpandBar(); ShowCategory("notes"); });
+            _eyeMenu.Items.Add(L10n.T("➕ ملاحظة جديدة", "➕ New Quick Note"), null, delegate { ExpandBar(); ShowCategory("notes"); OpenNoteEditor(null); });
+            _eyeMenu.Items.Add(L10n.T("👁️ استراحة راحة العين الآن (20 ثانية)", "👁️ Start Eye Break Now (20s)"), null, delegate { StartEyeCareBreak(); });
             _eyeMenu.Items.Add(new ToolStripSeparator());
-            _eyeMenu.Items.Add("📍 موضع العين: أعلى المنتصف", null, delegate { SnapEyePreset("center"); });
-            _eyeMenu.Items.Add("↗ موضع العين: أعلى اليمين", null, delegate { SnapEyePreset("right"); });
-            _eyeMenu.Items.Add("↖ موضع العين: أعلى اليسار", null, delegate { SnapEyePreset("left"); });
+            _eyeMenu.Items.Add(L10n.T("📍 موضع العين: أعلى المنتصف", "📍 Position: Top Center"), null, delegate { SnapEyePreset("center"); });
+            _eyeMenu.Items.Add(L10n.T("↗ موضع العين: أعلى اليمين", "↗ Position: Top Right"), null, delegate { SnapEyePreset("right"); });
+            _eyeMenu.Items.Add(L10n.T("↖ موضع العين: أعلى اليسار", "↖ Position: Top Left"), null, delegate { SnapEyePreset("left"); });
             _eyeMenu.Items.Add(new ToolStripSeparator());
-            _eyeMenu.Items.Add("↻ إعادة فحص الأقراص بالكامل", null, delegate { TriggerScan(); });
-            _eyeMenu.Items.Add("📂 فتح مجلد بيانات EyeDock", null, delegate { OpenPath(_store.DataDir); });
+            _eyeMenu.Items.Add(L10n.T("↻ إعادة فحص الأقراص بالكامل", "↻ Rescan All Drives"), null, delegate { TriggerScan(); });
+            _eyeMenu.Items.Add(L10n.T("📂 فتح مجلد بيانات EyeDock", "📂 Open EyeDock Data Folder"), null, delegate { OpenPath(_store.DataDir); });
             _eyeMenu.Items.Add(new ToolStripSeparator());
-            _eyeMenu.Items.Add("✕ إغلاق EyeDock", null, delegate { ExitApp(); });
+            _eyeMenu.Items.Add(L10n.T("✕ إغلاق EyeDock", "✕ Exit EyeDock"), null, delegate { ExitApp(); });
             if (_eyeOverlay != null) _eyeOverlay.ContextMenuStrip = _eyeMenu;
 
             _itemMenu = new ContextMenuStrip();
-            _itemMenu.RightToLeft = RightToLeft.Yes;
+            _itemMenu.RightToLeft = L10n.Rtl;
             _itemMenu.Opening += delegate
             {
                 _itemMenu.Items.Clear();
                 if (_contextTargetItem == null) return;
                 IndexedItem target = _contextTargetItem;
 
+                if (target.ActionKind == CardActionKind.NoteItem)
+                {
+                    _itemMenu.Items.Add(L10n.T("✏️ فتح وتعديل الملاحظة", "✏️ Open & Edit Note"), null, delegate { OpenNoteEditor(target); });
+                    _itemMenu.Items.Add(L10n.T("📋 نسخ محتوى الملاحظة", "📋 Copy Note Text"), null, delegate { CopyItemDirectlyToClipboard(target); });
+                    _itemMenu.Items.Add(L10n.T("👁 معاينة سريعة (F3)", "👁 Quick Look (F3)"), null, delegate { OpenQuickLook(target); });
+                    _itemMenu.Items.Add(L10n.T("📌 تثبيت / إلغاء التثبيت", "📌 Pin / Unpin"), null, delegate
+                    {
+                        _store.TogglePin(target.Path);
+                        RenderList();
+                    });
+                    _itemMenu.Items.Add(new ToolStripSeparator());
+                    _itemMenu.Items.Add(L10n.T("🗑 حذف الملاحظة", "🗑 Delete Note"), null, delegate
+                    {
+                        _store.RemoveNoteById(target.Path);
+                        UpdateCounts();
+                        RenderList();
+                    });
+                    return;
+                }
+
                 if (target.ActionKind == CardActionKind.ClipboardText ||
                     target.ActionKind == CardActionKind.ClipboardColor ||
                     target.ActionKind == CardActionKind.ClipboardLink)
                 {
-                    _itemMenu.Items.Add("📋 نسخ النص للحافظة", null, delegate { ActivateCardItem(target); });
+                    _itemMenu.Items.Add(L10n.T("📋 نسخ النص للحافظة", "📋 Copy Text"), null, delegate { ActivateCardItem(target); });
                     if (target.ActionKind == CardActionKind.ClipboardLink)
                     {
-                        _itemMenu.Items.Add("🌐 فتح الرابط في المتصفح", null, delegate
+                        _itemMenu.Items.Add(L10n.T("🌐 فتح الرابط في المتصفح", "🌐 Open Link in Browser"), null, delegate
                         {
                             string u = (target.ExtraPayload ?? "").Trim();
                             if (u.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) u = "https://" + u;
                             OpenPath(u);
                         });
                     }
-                    _itemMenu.Items.Add("👁 معاينة النص كاملاً", null, delegate { OpenQuickLook(target); });
-                    _itemMenu.Items.Add("📌 تثبيت / إلغاء التثبيت", null, delegate
+                    _itemMenu.Items.Add(L10n.T("👁 معاينة النص كاملاً", "👁 Preview Full Text"), null, delegate { OpenQuickLook(target); });
+                    _itemMenu.Items.Add(L10n.T("📌 تثبيت / إلغاء التثبيت", "📌 Pin / Unpin"), null, delegate
                     {
                         _store.TogglePin(target.Path);
                         RenderList();
                     });
                     _itemMenu.Items.Add(new ToolStripSeparator());
-                    _itemMenu.Items.Add("🗑 حذف من الحافظة", null, delegate
+                    _itemMenu.Items.Add(L10n.T("🗑 حذف من الحافظة", "🗑 Delete from Clipboard"), null, delegate
                     {
                         _store.RemoveClipboardById(target.Path);
                         UpdateCounts();
@@ -7431,9 +7861,9 @@ namespace EyeDock
                     return;
                 }
 
-                _itemMenu.Items.Add("▶ فتح / تشغيل", null, delegate { ActivateCardItem(target); });
-                _itemMenu.Items.Add("👁 معاينة سريعة (F3)", null, delegate { OpenQuickLook(target); });
-                _itemMenu.Items.Add("📌 تثبيت / إلغاء التثبيت (Ctrl+P)", null, delegate
+                _itemMenu.Items.Add(L10n.T("▶ فتح / تشغيل", "▶ Open / Launch"), null, delegate { ActivateCardItem(target); });
+                _itemMenu.Items.Add(L10n.T("👁 معاينة سريعة (F3)", "👁 Quick Look (F3)"), null, delegate { OpenQuickLook(target); });
+                _itemMenu.Items.Add(L10n.T("📌 تثبيت / إلغاء التثبيت (Ctrl+P)", "📌 Pin / Unpin (Ctrl+P)"), null, delegate
                 {
                     _store.TogglePin(target.Path);
                     RenderList();
@@ -7444,22 +7874,22 @@ namespace EyeDock
                                     (File.Exists(target.Path) || Directory.Exists(target.Path));
                 if (realDiskItem)
                 {
-                    _itemMenu.Items.Add("📎 نسخ الملف للصق المباشر (Ctrl+Shift+C)", null, delegate
+                    _itemMenu.Items.Add(L10n.T("📎 نسخ الملف للصق المباشر (Ctrl+Shift+C)", "📎 Copy File for Paste (Ctrl+Shift+C)"), null, delegate
                     {
                         CopyItemDirectlyToClipboard(target);
                     });
                     if (_activeCategory != "shelf")
                     {
-                        _itemMenu.Items.Add("🧲 إرسال إلى الرف السريع (Ctrl+D)", null, delegate
+                        _itemMenu.Items.Add(L10n.T("🧲 إرسال إلى الرف السريع (Ctrl+D)", "🧲 Send to Drop Shelf (Ctrl+D)"), null, delegate
                         {
                             _store.AddPathsToShelf(new string[] { target.Path });
                             UpdateCounts();
-                            ShowFlashStatus("🧲 أُضيف إلى الرف السريع ✓", ColCyan);
+                            ShowFlashStatus(L10n.T("🧲 أُضيف إلى الرف السريع ✓", "🧲 Added to Drop Shelf ✓"), ColCyan);
                         });
                     }
                     else
                     {
-                        _itemMenu.Items.Add("✕ إزالة من الرف السريع", null, delegate
+                        _itemMenu.Items.Add(L10n.T("✕ إزالة من الرف السريع", "✕ Remove from Shelf"), null, delegate
                         {
                             _store.RemoveFromShelf(target.Path);
                             UpdateCounts();
@@ -7468,16 +7898,16 @@ namespace EyeDock
                     }
                 }
 
-                _itemMenu.Items.Add("📂 فتح موقع الملف (Ctrl+Enter)", null, delegate { RevealInExplorer(target.Path); });
-                _itemMenu.Items.Add("📋 نسخ المسار كنص", null, delegate
+                _itemMenu.Items.Add(L10n.T("📂 فتح موقع الملف (Ctrl+Enter)", "📂 Show in Explorer (Ctrl+Enter)"), null, delegate { RevealInExplorer(target.Path); });
+                _itemMenu.Items.Add(L10n.T("📋 نسخ المسار كنص", "📋 Copy Path as Text"), null, delegate
                 {
                     SafeSetClipboardText(target.Path);
-                    ShowFlashStatus("📋 تم نسخ المسار ✓", ColSuccess);
+                    ShowFlashStatus(L10n.T("📋 تم نسخ المسار ✓", "📋 Path copied ✓"), ColSuccess);
                 });
             };
 
             _trayIcon = new NotifyIcon();
-            SetTrayText("EyeDock v6.2 (Alt+Space للبحث السريع)");
+            SetTrayText(L10n.T("EyeDock v6.3 (Alt+Space للبحث السريع)", "EyeDock v6.3 (Alt+Space quick search)"));
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -7620,7 +8050,7 @@ namespace EyeDock
             };
 
             PillButton skipCareBtn = new PillButton();
-            skipCareBtn.Text = "تخطي ✕";
+            skipCareBtn.Text = L10n.T("تخطي ✕", "Skip ✕");
             skipCareBtn.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
             skipCareBtn.Size = new Size(62, 22);
             skipCareBtn.Location = new Point(10, 6);
@@ -7629,18 +8059,18 @@ namespace EyeDock
             _eyeCareBanner.Controls.Add(skipCareBtn);
 
             _eyeCareLabel = new Label();
-            _eyeCareLabel.Text = "👁️ راحة للعين (20-20-20): انظر لبعيد لمدة 20 ثانية ✨";
+            _eyeCareLabel.Text = L10n.T("👁️ راحة للعين (20-20-20): انظر لبعيد لمدة 20 ثانية ✨", "👁️ Eye Care (20-20-20): Look 20ft away for 20s ✨");
             _eyeCareLabel.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             _eyeCareLabel.ForeColor = Color.FromArgb(190, 255, 215);
             _eyeCareLabel.BackColor = Color.Transparent;
-            _eyeCareLabel.RightToLeft = RightToLeft.Yes;
-            _eyeCareLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _eyeCareLabel.RightToLeft = L10n.Rtl;
+            _eyeCareLabel.TextAlign = L10n.IsEn ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
             _eyeCareLabel.Size = new Size(EyeCareBannerW - 84, 24);
             _eyeCareLabel.Location = new Point(76, 5);
             _eyeCareBanner.Controls.Add(_eyeCareLabel);
             Controls.Add(_eyeCareBanner);
 
-            // 2. Category Dock Bar (7 Categories!)
+            // 2. Category Dock Bar (8 Categories incl. Notes!)
             _barPanel = new SmoothPanel();
             _barPanel.Size = new Size(DockW, BarH);
             _barPanel.BackColor = ColTransparent;
@@ -7667,7 +8097,7 @@ namespace EyeDock
             _barPanel.Controls.Add(closeLbl);
 
             Label rescanLbl = new Label();
-            rescanLbl.Text = "↻ فحص";
+            rescanLbl.Text = L10n.T("↻ فحص", "↻ Scan");
             rescanLbl.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             rescanLbl.ForeColor = ColAccent;
             rescanLbl.BackColor = Color.Transparent;
@@ -7678,7 +8108,7 @@ namespace EyeDock
             _barPanel.Controls.Add(rescanLbl);
 
             Label styleLbl = new Label();
-            styleLbl.Text = "🎨 استوديو العين";
+            styleLbl.Text = L10n.T("🎨 استوديو العين", "🎨 Eye Studio");
             styleLbl.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             styleLbl.ForeColor = Color.FromArgb(245, 158, 11);
             styleLbl.BackColor = Color.Transparent;
@@ -7688,26 +8118,37 @@ namespace EyeDock
             styleLbl.Click += delegate { ToggleCustomizePanel(); };
             _barPanel.Controls.Add(styleLbl);
 
+            Label langLbl = new Label();
+            langLbl.Text = L10n.T("🌐 EN", "🌐 عربي");
+            langLbl.Font = new Font("Segoe UI", 8.4f, FontStyle.Bold);
+            langLbl.ForeColor = ColCyan;
+            langLbl.BackColor = Color.Transparent;
+            langLbl.AutoSize = true;
+            langLbl.Location = new Point(L10n.IsEn ? 182 : 204, 8);
+            langLbl.Cursor = Cursors.Hand;
+            langLbl.Click += delegate { SwitchLanguage(L10n.IsEn ? "ar" : "en"); };
+            _barPanel.Controls.Add(langLbl);
+
             _statusLabel = new Label();
-            _statusLabel.Text = "جاهز • EyeDock v6.2 HD";
+            _statusLabel.Text = L10n.T("جاهز • EyeDock v6.3 HD", "Ready • EyeDock v6.3 HD");
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
-            _statusLabel.RightToLeft = RightToLeft.Yes;
-            _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _statusLabel.RightToLeft = L10n.Rtl;
+            _statusLabel.TextAlign = L10n.IsEn ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
             _statusLabel.Size = new Size(340, 18);
             _statusLabel.Location = new Point(DockW - 354, 8);
             _barPanel.Controls.Add(_statusLabel);
 
-            int catCount = FileIndexStore.Categories.Length; // 7 categories
-            int boxW = 88;
+            int catCount = FileIndexStore.Categories.Length; // 8 categories
+            int boxW = 79;
             int boxH = 53;
-            int gap = 7;
+            int gap = 4;
             int startX = (DockW - (catCount * boxW + (catCount - 1) * gap)) / 2;
 
             for (int i = 0; i < catCount; i++)
             {
-                int visualIdx = (catCount - 1) - i;
+                int visualIdx = L10n.IsEn ? i : ((catCount - 1) - i);
                 CategoryMeta cat = FileIndexStore.Categories[i];
                 string catKey = cat.Key;
 
@@ -7745,13 +8186,13 @@ namespace EyeDock
                 };
 
                 Label titleLbl = new Label();
-                titleLbl.Text = string.Format("{0} {1}", cat.Icon, cat.Label);
-                titleLbl.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+                titleLbl.Text = string.Format("{0} {1}", cat.Icon, cat.DisplayLabel);
+                titleLbl.Font = new Font("Segoe UI", 7.7f, FontStyle.Bold);
                 titleLbl.ForeColor = ColText;
                 titleLbl.BackColor = Color.Transparent;
                 titleLbl.TextAlign = ContentAlignment.MiddleCenter;
-                titleLbl.Size = new Size(boxW - 4, 24);
-                titleLbl.Location = new Point(2, 5);
+                titleLbl.Size = new Size(boxW - 2, 24);
+                titleLbl.Location = new Point(1, 5);
                 titleLbl.Cursor = Cursors.Hand;
 
                 Label countLbl = new Label();
@@ -7803,32 +8244,34 @@ namespace EyeDock
             _panelTitleLabel.Font = new Font("Segoe UI", 10.8f, FontStyle.Bold);
             _panelTitleLabel.ForeColor = ColText;
             _panelTitleLabel.BackColor = Color.Transparent;
-            _panelTitleLabel.RightToLeft = RightToLeft.Yes;
+            _panelTitleLabel.RightToLeft = L10n.Rtl;
             _panelTitleLabel.TextAlign = ContentAlignment.MiddleLeft;
             _panelTitleLabel.Size = new Size(230, 24);
-            _panelTitleLabel.Location = new Point(DockW - 244, 10);
+            _panelTitleLabel.Location = new Point(L10n.IsEn ? 14 : (DockW - 244), 10);
             _dropdownPanel.Controls.Add(_panelTitleLabel);
 
             _panelHintLabel = new Label();
             _panelHintLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _panelHintLabel.ForeColor = ColMuted;
             _panelHintLabel.BackColor = Color.Transparent;
-            _panelHintLabel.RightToLeft = RightToLeft.Yes;
+            _panelHintLabel.RightToLeft = L10n.Rtl;
             _panelHintLabel.TextAlign = ContentAlignment.MiddleRight;
             _panelHintLabel.Size = new Size(380, 24);
-            _panelHintLabel.Location = new Point(14, 10);
+            _panelHintLabel.Location = new Point(L10n.IsEn ? (DockW - 394) : 14, 10);
             _dropdownPanel.Controls.Add(_panelHintLabel);
 
             _scopeToggleBtn = new PillButton();
-            _scopeToggleBtn.Text = "بحث: الفئة";
-            _scopeToggleBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _scopeToggleBtn.Text = L10n.T("بحث: الفئة", "Scope: Tab");
+            _scopeToggleBtn.Font = new Font("Segoe UI", 8.4f, FontStyle.Bold);
             _scopeToggleBtn.Size = new Size(94, 32);
-            _scopeToggleBtn.Location = new Point(14, 40);
+            _scopeToggleBtn.Location = new Point(L10n.IsEn ? (DockW - 108) : 14, 40);
             _scopeToggleBtn.CornerRadius = 12;
             _scopeToggleBtn.Click += delegate
             {
                 _searchAllCategories = !_searchAllCategories;
-                _scopeToggleBtn.Text = _searchAllCategories ? "بحث: الكل ✦" : "بحث: الفئة";
+                _scopeToggleBtn.Text = _searchAllCategories
+                    ? L10n.T("بحث: الكل ✦", "Scope: All ✦")
+                    : L10n.T("بحث: الفئة", "Scope: Tab");
                 _scopeToggleBtn.FillColor = _searchAllCategories ? Color.FromArgb(24, 48, 82) : ColPill;
                 _scopeToggleBtn.BorderColor = _searchAllCategories ? ColAccent : ColBorder;
                 _scopeToggleBtn.TextColor = _searchAllCategories ? Color.FromArgb(130, 200, 255) : ColText;
@@ -7840,7 +8283,7 @@ namespace EyeDock
 
             SmoothPanel searchWrap = new SmoothPanel();
             searchWrap.Size = new Size(DockW - 130, 32);
-            searchWrap.Location = new Point(116, 40);
+            searchWrap.Location = new Point(L10n.IsEn ? 14 : 116, 40);
             searchWrap.BackColor = Color.Transparent;
             searchWrap.Paint += delegate(object s, PaintEventArgs e)
             {
@@ -7855,7 +8298,7 @@ namespace EyeDock
             _clearSearchBtn.BackColor = ColCard;
             _clearSearchBtn.TextAlign = ContentAlignment.MiddleCenter;
             _clearSearchBtn.Size = new Size(22, 22);
-            _clearSearchBtn.Location = new Point(8, 5);
+            _clearSearchBtn.Location = new Point(L10n.IsEn ? (searchWrap.Width - 30) : 8, 5);
             _clearSearchBtn.Cursor = Cursors.Hand;
             _clearSearchBtn.Visible = false;
             _clearSearchBtn.Click += delegate { _searchBox.Text = ""; _searchBox.Focus(); };
@@ -7868,7 +8311,7 @@ namespace EyeDock
             searchIcon.BackColor = ColCard;
             searchIcon.TextAlign = ContentAlignment.MiddleCenter;
             searchIcon.Size = new Size(24, 22);
-            searchIcon.Location = new Point(searchWrap.Width - 30, 5);
+            searchIcon.Location = new Point(L10n.IsEn ? 8 : (searchWrap.Width - 30), 5);
             searchWrap.Controls.Add(searchIcon);
 
             _searchBox = new TextBox();
@@ -7876,7 +8319,7 @@ namespace EyeDock
             _searchBox.BackColor = ColCard;
             _searchBox.ForeColor = ColText;
             _searchBox.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
-            _searchBox.RightToLeft = RightToLeft.Yes;
+            _searchBox.RightToLeft = L10n.Rtl;
             _searchBox.Size = new Size(searchWrap.Width - 68, 20);
             _searchBox.Location = new Point(34, 7);
             _searchBox.TextChanged += delegate
@@ -7891,11 +8334,13 @@ namespace EyeDock
             searchWrap.Controls.Add(_searchBox);
 
             _searchPlaceholder = new Label();
-            _searchPlaceholder.Text = "ابحث عن ملف، أو احسب معادلة (150*3.5)، أو اكتب > للأوامر السريعة...";
+            _searchPlaceholder.Text = L10n.T(
+                "ابحث عن ملف، أو احسب معادلة (150*3.5)، أو اكتب > للأوامر السريعة...",
+                "Search files, calculate (150*3.5), or type > for quick commands...");
             _searchPlaceholder.Font = new Font("Segoe UI", 8.4f, FontStyle.Regular);
             _searchPlaceholder.ForeColor = ColMuted;
             _searchPlaceholder.BackColor = ColCard;
-            _searchPlaceholder.RightToLeft = RightToLeft.Yes;
+            _searchPlaceholder.RightToLeft = L10n.Rtl;
             _searchPlaceholder.TextAlign = ContentAlignment.MiddleLeft;
             _searchPlaceholder.Size = new Size(searchWrap.Width - 70, 20);
             _searchPlaceholder.Location = new Point(34, 6);
@@ -7907,7 +8352,7 @@ namespace EyeDock
             _dropdownPanel.Controls.Add(searchWrap);
 
             _filterBar = new FlowLayoutPanel();
-            _filterBar.FlowDirection = FlowDirection.RightToLeft;
+            _filterBar.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             _filterBar.WrapContents = false;
             _filterBar.AutoScroll = false;
             _filterBar.BackColor = Color.Transparent;
@@ -7916,7 +8361,7 @@ namespace EyeDock
             _dropdownPanel.Controls.Add(_filterBar);
 
             _extFilterBar = new FlowLayoutPanel();
-            _extFilterBar.FlowDirection = FlowDirection.RightToLeft;
+            _extFilterBar.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             _extFilterBar.WrapContents = false;
             _extFilterBar.AutoScroll = false;
             _extFilterBar.BackColor = Color.Transparent;
@@ -7953,14 +8398,17 @@ namespace EyeDock
             _dropdownPanel.Controls.Add(_cardList);
 
             BuildQuickLookOverlay();
+            BuildNoteEditorOverlay();
             RebuildFilterChips();
 
             Label footerLbl = new Label();
-            footerLbl.Text = "اسحب أي بطاقة للخارج لإرسالها لأي برنامج  •  ↑↓ و Enter للتنقل  •  👁 أو F3 للمعاينة  •  يمين للخيارات";
+            footerLbl.Text = L10n.T(
+                "اسحب أي بطاقة للخارج لإرسالها لأي برنامج  •  ↑↓ و Enter للتنقل  •  👁 أو F3 للمعاينة  •  يمين للخيارات",
+                "Drag any card out to send to any app  •  ↑↓ & Enter to navigate  •  👁 or F3 Quick Look  •  Right-click menu");
             footerLbl.Font = new Font("Segoe UI", 7.8f, FontStyle.Regular);
             footerLbl.ForeColor = ColMuted;
             footerLbl.BackColor = Color.Transparent;
-            footerLbl.RightToLeft = RightToLeft.Yes;
+            footerLbl.RightToLeft = L10n.Rtl;
             footerLbl.TextAlign = ContentAlignment.MiddleLeft;
             footerLbl.Size = new Size(DockW - 28, 20);
             footerLbl.Location = new Point(14, PanelH - 26);
@@ -7988,7 +8436,7 @@ namespace EyeDock
             };
 
             PillButton backBtn = new PillButton();
-            backBtn.Text = "← رجوع (Esc)";
+            backBtn.Text = L10n.T("← رجوع (Esc)", "← Back (Esc)");
             backBtn.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             backBtn.Size = new Size(96, 26);
             backBtn.Location = new Point(12, 10);
@@ -8000,7 +8448,7 @@ namespace EyeDock
             _previewTitleLbl.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
             _previewTitleLbl.ForeColor = ColText;
             _previewTitleLbl.BackColor = Color.Transparent;
-            _previewTitleLbl.RightToLeft = RightToLeft.Yes;
+            _previewTitleLbl.RightToLeft = L10n.Rtl;
             _previewTitleLbl.TextAlign = ContentAlignment.MiddleLeft;
             _previewTitleLbl.Size = new Size(_previewOverlay.Width - 128, 24);
             _previewTitleLbl.Location = new Point(114, 11);
@@ -8031,21 +8479,21 @@ namespace EyeDock
             _previewMetaLbl.Font = new Font("Segoe UI", 8.2f, FontStyle.Regular);
             _previewMetaLbl.ForeColor = ColMuted;
             _previewMetaLbl.BackColor = Color.Transparent;
-            _previewMetaLbl.RightToLeft = RightToLeft.Yes;
+            _previewMetaLbl.RightToLeft = L10n.Rtl;
             _previewMetaLbl.TextAlign = ContentAlignment.MiddleLeft;
             _previewMetaLbl.Size = new Size(_previewOverlay.Width - 28, 36);
             _previewMetaLbl.Location = new Point(14, 254);
             _previewOverlay.Controls.Add(_previewMetaLbl);
 
             FlowLayoutPanel actionRow = new FlowLayoutPanel();
-            actionRow.FlowDirection = FlowDirection.RightToLeft;
+            actionRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             actionRow.WrapContents = false;
             actionRow.BackColor = Color.Transparent;
             actionRow.Size = new Size(_previewOverlay.Width - 28, 34);
             actionRow.Location = new Point(14, 296);
 
             PillButton openBtn = new PillButton();
-            openBtn.Text = "▶ فتح / نسخ";
+            openBtn.Text = L10n.T("▶ فتح / نسخ", "▶ Open / Copy");
             openBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             openBtn.Size = new Size(106, 28);
             openBtn.FillColor = Color.FromArgb(24, 52, 92);
@@ -8054,25 +8502,25 @@ namespace EyeDock
             actionRow.Controls.Add(openBtn);
 
             PillButton copyFileBtn = new PillButton();
-            copyFileBtn.Text = "📎 نسخ مباشر";
+            copyFileBtn.Text = L10n.T("📎 نسخ مباشر", "📎 Direct Copy");
             copyFileBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
             copyFileBtn.Size = new Size(104, 28);
             copyFileBtn.Click += delegate { if (_previewItem != null) CopyItemDirectlyToClipboard(_previewItem); };
             actionRow.Controls.Add(copyFileBtn);
 
             PillButton folderBtn = new PillButton();
-            folderBtn.Text = "📂 فتح المجلد";
+            folderBtn.Text = L10n.T("📂 فتح المجلد", "📂 Open Folder");
             folderBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
             folderBtn.Size = new Size(104, 28);
             folderBtn.Click += delegate
             {
-                if (_previewItem != null && !_previewItem.Path.StartsWith("clip://"))
+                if (_previewItem != null && !_previewItem.Path.StartsWith("clip://") && !_previewItem.Path.StartsWith("note://"))
                     RevealInExplorer(_previewItem.Path);
             };
             actionRow.Controls.Add(folderBtn);
 
             _previewPinBtn = new PillButton();
-            _previewPinBtn.Text = "📌 تثبيت";
+            _previewPinBtn.Text = L10n.T("📌 تثبيت", "📌 Pin");
             _previewPinBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
             _previewPinBtn.Size = new Size(88, 28);
             _previewPinBtn.Click += delegate
@@ -8080,7 +8528,7 @@ namespace EyeDock
                 if (_previewItem != null && !string.IsNullOrEmpty(_previewItem.Path))
                 {
                     bool pinned = _store.TogglePin(_previewItem.Path);
-                    _previewPinBtn.Text = pinned ? "📌 مثبّت ✓" : "📌 تثبيت";
+                    _previewPinBtn.Text = pinned ? L10n.T("📌 مثبّت ✓", "📌 Pinned ✓") : L10n.T("📌 تثبيت", "📌 Pin");
                     _previewPinBtn.Invalidate();
                     RenderList();
                 }
@@ -8088,7 +8536,7 @@ namespace EyeDock
             actionRow.Controls.Add(_previewPinBtn);
 
             PillButton shelfBtn = new PillButton();
-            shelfBtn.Text = "🧲 للرف";
+            shelfBtn.Text = L10n.T("🧲 للرف", "🧲 To Shelf");
             shelfBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
             shelfBtn.Size = new Size(82, 28);
             shelfBtn.Click += delegate
@@ -8097,7 +8545,7 @@ namespace EyeDock
                 {
                     _store.AddPathsToShelf(new string[] { _previewItem.Path });
                     UpdateCounts();
-                    ShowFlashStatus("🧲 أُضيف إلى الرف السريع ✓", ColCyan);
+                    ShowFlashStatus(L10n.T("🧲 أُضيف إلى الرف السريع ✓", "🧲 Added to Drop Shelf ✓"), ColCyan);
                 }
             };
             actionRow.Controls.Add(shelfBtn);
@@ -8115,12 +8563,20 @@ namespace EyeDock
 
             _previewTitleLbl.Text = item.Name ?? "";
             bool isPinned = !string.IsNullOrEmpty(item.Path) && _store.GetPinnedSnapshot().Contains(item.Path);
-            _previewPinBtn.Text = isPinned ? "📌 مثبّت ✓" : "📌 تثبيت";
+            _previewPinBtn.Text = isPinned ? L10n.T("📌 مثبّت ✓", "📌 Pinned ✓") : L10n.T("📌 تثبيت", "📌 Pin");
 
             _previewPicBox.Visible = false;
             _previewTextBox.Visible = false;
 
-            if (item.ActionKind == CardActionKind.ClipboardText ||
+            if (item.ActionKind == CardActionKind.NoteItem)
+            {
+                string body = item.ExtraPayload ?? "";
+                _previewTextBox.Text = body;
+                _previewTextBox.Visible = true;
+                int lines = body.Length == 0 ? 0 : body.Split('\n').Length;
+                _previewMetaLbl.Text = string.Format(L10n.T("ملاحظات سريعة  •  {0} حرف  •  {1} سطر", "Quick Notes  •  {0} chars  •  {1} lines"), body.Length, lines);
+            }
+            else if (item.ActionKind == CardActionKind.ClipboardText ||
                 item.ActionKind == CardActionKind.ClipboardLink ||
                 item.ActionKind == CardActionKind.ClipboardColor)
             {
@@ -8128,7 +8584,7 @@ namespace EyeDock
                 _previewTextBox.Text = body;
                 _previewTextBox.Visible = true;
                 int lines = body.Split('\n').Length;
-                _previewMetaLbl.Text = string.Format("الحافظة الذكية  •  {0} حرف  •  {1} سطر", body.Length, lines);
+                _previewMetaLbl.Text = string.Format(L10n.T("الحافظة الذكية  •  {0} حرف  •  {1} سطر", "Smart Clipboard  •  {0} chars  •  {1} lines"), body.Length, lines);
             }
             else if (item.Category == "images" && File.Exists(item.Path))
             {
@@ -8144,7 +8600,7 @@ namespace EyeDock
                         _previewPicBox.Image = _previewBitmap;
                         _previewPicBox.Visible = true;
                         DateTime dt = new FileInfo(item.Path).LastWriteTime;
-                        _previewMetaLbl.Text = string.Format("الأبعاد: {0} × {1} px  •  الحجم: {2}  •  التعديل: {3:yyyy-MM-dd HH:mm}\r\n{4}",
+                        _previewMetaLbl.Text = string.Format(L10n.T("الأبعاد: {0} × {1} px  •  الحجم: {2}  •  التعديل: {3:yyyy-MM-dd HH:mm}\r\n{4}", "Size: {0} × {1} px  •  File: {2}  •  Modified: {3:yyyy-MM-dd HH:mm}\r\n{4}"),
                             w, h, FileIndexStore.FormatSize(item.Size), dt, item.Path);
                     }
                 }
@@ -8173,10 +8629,10 @@ namespace EyeDock
                 }
                 catch
                 {
-                    _previewTextBox.Text = "تعذّرت قراءة محتوى الملف النصي.";
+                    _previewTextBox.Text = L10n.T("تعذّرت قراءة محتوى الملف النصي.", "Could not read text file contents.");
                     _previewTextBox.Visible = true;
                 }
-                _previewMetaLbl.Text = string.Format("الحجم: {0}  •  {1}", FileIndexStore.FormatSize(item.Size), item.Path);
+                _previewMetaLbl.Text = string.Format(L10n.T("الحجم: {0}  •  {1}", "Size: {0}  •  {1}"), FileIndexStore.FormatSize(item.Size), item.Path);
             }
             else
             {
@@ -8184,8 +8640,8 @@ namespace EyeDock
                 _previewPicBox.Visible = true;
                 string modified = File.Exists(item.Path)
                     ? new FileInfo(item.Path).LastWriteTime.ToString("yyyy-MM-dd HH:mm")
-                    : "تطبيق نظام";
-                _previewMetaLbl.Text = string.Format("الحجم: {0}  •  آخر استخدام/تعديل: {1}  •  مرات الفتح: {2}\r\n{3}",
+                    : L10n.T("تطبيق نظام", "System app");
+                _previewMetaLbl.Text = string.Format(L10n.T("الحجم: {0}  •  آخر استخدام/تعديل: {1}  •  مرات الفتح: {2}\r\n{3}", "Size: {0}  •  Modified: {1}  •  Opens: {2}\r\n{3}"),
                     FileIndexStore.FormatSize(item.Size), modified, item.Usage, item.Path);
             }
 
@@ -8212,6 +8668,229 @@ namespace EyeDock
             }
         }
 
+        // -- Simple Quick Notes Inline Editor Drawer --
+
+        private void BuildNoteEditorOverlay()
+        {
+            Color noteGold = Color.FromArgb(234, 179, 8);
+            _noteEditorOverlay = new SmoothPanel();
+            _noteEditorOverlay.Size = new Size(DockW - 28, PanelH - 114);
+            _noteEditorOverlay.Location = new Point(14, 80);
+            _noteEditorOverlay.BackColor = Color.FromArgb(18, 19, 27);
+            _noteEditorOverlay.Visible = false;
+            _noteEditorOverlay.Paint += delegate(object s, PaintEventArgs e)
+            {
+                GraphicsHelper.DrawGlassSheet(e.Graphics, _noteEditorOverlay.Width, _noteEditorOverlay.Height, 16f, noteGold, Color.FromArgb(120, noteGold));
+            };
+
+            PillButton backBtn = new PillButton();
+            backBtn.Text = L10n.T("← رجوع (Esc)", "← Back (Esc)");
+            backBtn.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            backBtn.Size = new Size(96, 26);
+            backBtn.Location = new Point(12, 10);
+            backBtn.CornerRadius = 10;
+            backBtn.Click += delegate { CloseNoteEditor(); };
+            _noteEditorOverlay.Controls.Add(backBtn);
+
+            SmoothPanel titleWrap = new SmoothPanel();
+            titleWrap.Size = new Size(_noteEditorOverlay.Width - 130, 28);
+            titleWrap.Location = new Point(116, 9);
+            titleWrap.BackColor = Color.Transparent;
+            titleWrap.Paint += delegate(object s, PaintEventArgs e)
+            {
+                GraphicsHelper.FillAndStrokeRounded(e.Graphics, 0.5f, 0.5f, titleWrap.Width - 1.5f, titleWrap.Height - 1.5f, 9f, Color.FromArgb(26, 28, 38), Color.FromArgb(80, noteGold), 1f);
+            };
+
+            _noteTitleBox = new TextBox();
+            _noteTitleBox.BorderStyle = BorderStyle.None;
+            _noteTitleBox.BackColor = Color.FromArgb(26, 28, 38);
+            _noteTitleBox.ForeColor = ColText;
+            _noteTitleBox.Font = new Font("Segoe UI", 9.6f, FontStyle.Bold);
+            _noteTitleBox.RightToLeft = L10n.Rtl;
+            _noteTitleBox.Size = new Size(titleWrap.Width - 18, 20);
+            _noteTitleBox.Location = new Point(9, 5);
+            titleWrap.Controls.Add(_noteTitleBox);
+            _noteEditorOverlay.Controls.Add(titleWrap);
+
+            _noteBodyBox = new TextBox();
+            _noteBodyBox.Multiline = true;
+            _noteBodyBox.AcceptsReturn = true;
+            _noteBodyBox.ScrollBars = ScrollBars.Vertical;
+            _noteBodyBox.BorderStyle = BorderStyle.FixedSingle;
+            _noteBodyBox.BackColor = Color.FromArgb(14, 15, 22);
+            _noteBodyBox.ForeColor = Color.FromArgb(240, 242, 248);
+            _noteBodyBox.Font = new Font("Segoe UI", 9.6f, FontStyle.Regular);
+            _noteBodyBox.RightToLeft = L10n.Rtl;
+            _noteBodyBox.Size = new Size(_noteEditorOverlay.Width - 28, 214);
+            _noteBodyBox.Location = new Point(14, 44);
+            _noteBodyBox.TextChanged += delegate { UpdateNoteEditorMeta(); };
+            _noteEditorOverlay.Controls.Add(_noteBodyBox);
+
+            _noteMetaLbl = new Label();
+            _noteMetaLbl.Font = new Font("Segoe UI", 8.0f, FontStyle.Regular);
+            _noteMetaLbl.ForeColor = ColMuted;
+            _noteMetaLbl.BackColor = Color.Transparent;
+            _noteMetaLbl.RightToLeft = L10n.Rtl;
+            _noteMetaLbl.TextAlign = ContentAlignment.MiddleLeft;
+            _noteMetaLbl.Size = new Size(_noteEditorOverlay.Width - 28, 20);
+            _noteMetaLbl.Location = new Point(14, 264);
+            _noteEditorOverlay.Controls.Add(_noteMetaLbl);
+
+            FlowLayoutPanel noteActions = new FlowLayoutPanel();
+            noteActions.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
+            noteActions.WrapContents = false;
+            noteActions.BackColor = Color.Transparent;
+            noteActions.Size = new Size(_noteEditorOverlay.Width - 28, 34);
+            noteActions.Location = new Point(14, 292);
+
+            PillButton saveBtn = new PillButton();
+            saveBtn.Text = L10n.T("💾 حفظ (Ctrl+S)", "💾 Save (Ctrl+S)");
+            saveBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            saveBtn.Size = new Size(122, 29);
+            saveBtn.FillColor = Color.FromArgb(52, 42, 14);
+            saveBtn.BorderColor = noteGold;
+            saveBtn.TextColor = Color.White;
+            saveBtn.Click += delegate { SaveNoteFromEditor(); };
+            noteActions.Controls.Add(saveBtn);
+
+            PillButton copyBtn = new PillButton();
+            copyBtn.Text = L10n.T("📋 نسخ النص", "📋 Copy Text");
+            copyBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            copyBtn.Size = new Size(102, 29);
+            copyBtn.Click += delegate
+            {
+                string txt = _noteBodyBox.Text ?? "";
+                if (txt.Length == 0) txt = _noteTitleBox.Text ?? "";
+                SafeSetClipboardText(txt);
+                ShowFlashStatus(L10n.T("📋 تم نسخ الملاحظة ✓", "📋 Note copied ✓"), ColSuccess);
+            };
+            noteActions.Controls.Add(copyBtn);
+
+            _notePinBtn = new PillButton();
+            _notePinBtn.Text = L10n.T("📌 تثبيت", "📌 Pin");
+            _notePinBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _notePinBtn.Size = new Size(92, 29);
+            _notePinBtn.Click += delegate
+            {
+                if (string.IsNullOrEmpty(_editingNoteId)) SaveNoteFromEditor(false);
+                if (!string.IsNullOrEmpty(_editingNoteId))
+                {
+                    bool pinned = _store.TogglePin(_editingNoteId);
+                    _notePinBtn.Text = pinned ? L10n.T("📌 مثبّت ✓", "📌 Pinned ✓") : L10n.T("📌 تثبيت", "📌 Pin");
+                    _notePinBtn.Invalidate();
+                    RenderList();
+                }
+            };
+            noteActions.Controls.Add(_notePinBtn);
+
+            _noteDeleteBtn = new PillButton();
+            _noteDeleteBtn.Text = L10n.T("🗑 حذف", "🗑 Delete");
+            _noteDeleteBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _noteDeleteBtn.Size = new Size(86, 29);
+            _noteDeleteBtn.BorderColor = Color.FromArgb(140, ColDanger.R, ColDanger.G, ColDanger.B);
+            _noteDeleteBtn.TextColor = Color.FromArgb(255, 160, 155);
+            _noteDeleteBtn.Click += delegate
+            {
+                if (!string.IsNullOrEmpty(_editingNoteId))
+                {
+                    _store.RemoveNoteById(_editingNoteId);
+                    UpdateCounts();
+                    RenderList();
+                    ShowFlashStatus(L10n.T("🗑 تم حذف الملاحظة", "🗑 Note deleted"), ColMuted);
+                }
+                CloseNoteEditor();
+            };
+            noteActions.Controls.Add(_noteDeleteBtn);
+
+            _noteEditorOverlay.Controls.Add(noteActions);
+            _dropdownPanel.Controls.Add(_noteEditorOverlay);
+        }
+
+        private void UpdateNoteEditorMeta()
+        {
+            if (_noteMetaLbl == null || _noteBodyBox == null) return;
+            string body = _noteBodyBox.Text ?? "";
+            int lines = body.Length == 0 ? 0 : body.Split('\n').Length;
+            _noteMetaLbl.Text = string.Format(
+                L10n.T("العنوان اختياري (يؤخذ تلقائياً من أول سطر)  •  {0} حرف  •  {1} سطر",
+                       "Title optional (auto-filled from first line)  •  {0} chars  •  {1} lines"),
+                body.Length, lines);
+        }
+
+        private void OpenNoteEditor(IndexedItem existing)
+        {
+            if (_noteEditorOverlay == null) return;
+            CloseQuickLook();
+            _collapseTimer.Stop();
+            Opacity = 1.0;
+
+            if (existing != null && !string.IsNullOrEmpty(existing.Path))
+            {
+                NoteEntry ne = _store.GetNoteById(existing.Path);
+                _editingNoteId = ne != null ? ne.Id : existing.Path;
+                _noteTitleBox.Text = ne != null ? (ne.Title ?? "") : (existing.Name ?? "");
+                _noteBodyBox.Text = ne != null ? (ne.Content ?? "") : (existing.ExtraPayload ?? "");
+                bool pinned = _store.GetPinnedSnapshot().Contains(_editingNoteId);
+                _notePinBtn.Text = pinned ? L10n.T("📌 مثبّت ✓", "📌 Pinned ✓") : L10n.T("📌 تثبيت", "📌 Pin");
+                _noteDeleteBtn.Visible = true;
+            }
+            else
+            {
+                _editingNoteId = null;
+                _noteTitleBox.Text = "";
+                _noteBodyBox.Text = "";
+                _notePinBtn.Text = L10n.T("📌 تثبيت", "📌 Pin");
+                _noteDeleteBtn.Visible = false;
+            }
+
+            UpdateNoteEditorMeta();
+            _noteEditorOverlay.Visible = true;
+            _noteEditorOverlay.BringToFront();
+            _noteEditorOverlay.Invalidate();
+            Activate();
+            _noteBodyBox.Focus();
+            _noteBodyBox.SelectionStart = _noteBodyBox.Text.Length;
+        }
+
+        private void SaveNoteFromEditor()
+        {
+            SaveNoteFromEditor(true);
+        }
+
+        private void SaveNoteFromEditor(bool closeAfter)
+        {
+            string title = (_noteTitleBox.Text ?? "").Trim();
+            string body = (_noteBodyBox.Text ?? "").Trim();
+            if (title.Length == 0 && body.Length == 0)
+            {
+                if (closeAfter) CloseNoteEditor();
+                return;
+            }
+
+            if (string.IsNullOrEmpty(_editingNoteId))
+            {
+                NoteEntry created = _store.AddNote(title, body);
+                _editingNoteId = created.Id;
+                _noteDeleteBtn.Visible = true;
+            }
+            else
+            {
+                _store.UpdateNote(_editingNoteId, title, body);
+            }
+
+            UpdateCounts();
+            RenderList();
+            ShowFlashStatus(L10n.T("💾 تم حفظ الملاحظة ✓", "💾 Note saved ✓"), Color.FromArgb(234, 179, 8));
+            if (closeAfter) CloseNoteEditor();
+        }
+
+        private void CloseNoteEditor()
+        {
+            if (_noteEditorOverlay == null || !_noteEditorOverlay.Visible) return;
+            _noteEditorOverlay.Visible = false;
+            _editingNoteId = null;
+        }
+
         // -- Customization Studio v6.2 (22 Ultra-HD Eyes + 1/2 Pair Mode + Macro Zoom + 6 Sizes + Dynamic CPU Guard) --
 
         private void BuildCustomizePanel()
@@ -8226,7 +8905,7 @@ namespace EyeDock
             };
 
             PillButton doneBtn = new PillButton();
-            doneBtn.Text = "تم ✓";
+            doneBtn.Text = L10n.T("تم ✓", "Done ✓");
             doneBtn.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             doneBtn.Size = new Size(58, 24);
             doneBtn.Location = new Point(14, 10);
@@ -8239,8 +8918,8 @@ namespace EyeDock
 
             _studioPairBtns.Clear();
             Font pairBtnFont = new Font("Segoe UI", 7.9f, FontStyle.Bold);
-            string oneLbl = "👁 عين واحدة";
-            string twoLbl = "👀 عينان";
+            string oneLbl = L10n.T("👁 عين واحدة", "👁 Single");
+            string twoLbl = L10n.T("👀 عينان", "👀 Paired");
             int oneW = TextRenderer.MeasureText(oneLbl, pairBtnFont).Width + 16;
             int twoW = TextRenderer.MeasureText(twoLbl, pairBtnFont).Width + 16;
 
@@ -8268,12 +8947,12 @@ namespace EyeDock
             RefreshStudioPairButtons();
 
             Label head = new Label();
-            head.Text = "🎨 استوديو العيون الحية فائقة الدقة (22 عيناً HD — v6.2)";
+            head.Text = L10n.T("🎨 استوديو العيون الحية فائقة الدقة (22 عيناً HD — v6.3)", "🎨 Living Eye HD Studio (22 Species — v6.3)");
             head.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
-            head.RightToLeft = RightToLeft.Yes;
-            head.TextAlign = ContentAlignment.MiddleLeft;
+            head.RightToLeft = L10n.Rtl;
+            head.TextAlign = L10n.IsEn ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
             head.Size = new Size(370, 22);
             head.Location = new Point(DockW - 386, 10);
             _customizePanel.Controls.Add(head);
@@ -8301,7 +8980,9 @@ namespace EyeDock
 
                 using (Font tagF = new Font("Segoe UI", 7.4f, FontStyle.Bold))
                 {
-                    string pvText = _eyeSettings.EyeCount == 2 ? "معاينة الزوج HD" : "معاينة مكبّرة HD";
+                    string pvText = _eyeSettings.EyeCount == 2
+                        ? L10n.T("معاينة الزوج HD", "Pair Preview HD")
+                        : L10n.T("معاينة مكبّرة HD", "Macro Preview HD");
                     TextRenderer.DrawText(g, pvText, tagF,
                         new Rectangle(0, _studioMacroPreview.Height - 19, _studioMacroPreview.Width, 17),
                         ColMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -8311,7 +8992,7 @@ namespace EyeDock
 
             // Row: 10 Natural & Vibrant Color Swatches + Custom Color Picker
             FlowLayoutPanel colorsRow = new FlowLayoutPanel();
-            colorsRow.FlowDirection = FlowDirection.RightToLeft;
+            colorsRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             colorsRow.WrapContents = false;
             colorsRow.BackColor = Color.Transparent;
             colorsRow.Size = new Size(DockW - 28, 34);
@@ -8319,7 +9000,7 @@ namespace EyeDock
 
             // Right Multi-Row Grid for All 22 Ultra-HD Realistic, Anime & Fantasy Eyes
             FlowLayoutPanel shapesRow = new FlowLayoutPanel();
-            shapesRow.FlowDirection = FlowDirection.RightToLeft;
+            shapesRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             shapesRow.WrapContents = true;
             shapesRow.BackColor = Color.Transparent;
             shapesRow.Size = new Size(DockW - 174, 132);
@@ -8328,7 +9009,7 @@ namespace EyeDock
             for (int i = 0; i < EyeRenderer.Shapes.Length; i++)
             {
                 string shapeKey = EyeRenderer.Shapes[i].Key;
-                string shapeLabel = EyeRenderer.Shapes[i].Value;
+                string shapeLabel = EyeRenderer.GetShapeLabel(shapeKey, EyeRenderer.Shapes[i].Value);
 
                 PillButton btn = new PillButton();
                 btn.Text = shapeLabel;
@@ -8360,7 +9041,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(shapesRow);
 
             Label colTitle = new Label();
-            colTitle.Text = "🎨 اللون:";
+            colTitle.Text = L10n.T("🎨 اللون:", "🎨 Color:");
             colTitle.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             colTitle.ForeColor = ColMuted;
             colTitle.BackColor = Color.Transparent;
@@ -8405,7 +9086,7 @@ namespace EyeDock
             }
 
             PillButton customBtn = new PillButton();
-            customBtn.Text = "لون مخصص...";
+            customBtn.Text = L10n.T("لون مخصص...", "Custom Color...");
             customBtn.Font = new Font("Segoe UI", 7.9f, FontStyle.Bold);
             customBtn.Size = new Size(86, 25);
             customBtn.Margin = new Padding(6, 4, 0, 0);
@@ -8433,14 +9114,14 @@ namespace EyeDock
 
             // Dedicated Row: 6 Crisp Eye Size Presets (incl. 2x Smaller & 1x Smaller with 4x SSAA!) + Fine Step [-]/[+]
             FlowLayoutPanel sizesRow = new FlowLayoutPanel();
-            sizesRow.FlowDirection = FlowDirection.RightToLeft;
+            sizesRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             sizesRow.WrapContents = false;
             sizesRow.BackColor = Color.Transparent;
             sizesRow.Size = new Size(DockW - 28, 34);
             sizesRow.Location = new Point(14, 212);
 
             Label szTitle = new Label();
-            szTitle.Text = "📏 حجم العين:";
+            szTitle.Text = L10n.T("📏 حجم العين:", "📏 Eye Size:");
             szTitle.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             szTitle.ForeColor = ColMuted;
             szTitle.BackColor = Color.Transparent;
@@ -8452,10 +9133,11 @@ namespace EyeDock
             for (int si = 0; si < EyeScalePresets.Length; si++)
             {
                 float targetScale = EyeScalePresets[si].Value;
+                string sLbl = GetScaleLabel(targetScale, EyeScalePresets[si].Key);
                 PillButton sb = new PillButton();
-                sb.Text = EyeScalePresets[si].Key;
+                sb.Text = sLbl;
                 sb.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
-                int sw = TextRenderer.MeasureText(EyeScalePresets[si].Key, sb.Font).Width + 16;
+                int sw = TextRenderer.MeasureText(sLbl, sb.Font).Width + 16;
                 sb.Size = new Size(sw, 26);
                 sb.Margin = new Padding(4, 3, 0, 0);
                 sb.CornerRadius = 10;
@@ -8486,16 +9168,16 @@ namespace EyeDock
             RefreshStudioSizeButtons();
             _customizePanel.Controls.Add(sizesRow);
 
-            // Dedicated Row: Configurable CPU Auto-Pause Threshold (10%-95% or Disabled) + Fine Step [-]/[+]
+            // Dedicated Row: Configurable CPU Auto-Pause Threshold (10%-95% or Disabled) + Fine Step [-]/[+] + Language Toggle
             FlowLayoutPanel cpuRow = new FlowLayoutPanel();
-            cpuRow.FlowDirection = FlowDirection.RightToLeft;
+            cpuRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             cpuRow.WrapContents = false;
             cpuRow.BackColor = Color.Transparent;
             cpuRow.Size = new Size(DockW - 28, 34);
             cpuRow.Location = new Point(14, 250);
 
             Label cpuTitle = new Label();
-            cpuTitle.Text = "⚙ توقف CPU:";
+            cpuTitle.Text = L10n.T("⚙ توقف CPU:", "⚙ CPU Limit:");
             cpuTitle.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
             cpuTitle.ForeColor = ColMuted;
             cpuTitle.BackColor = Color.Transparent;
@@ -8506,8 +9188,8 @@ namespace EyeDock
             _studioCpuBtns.Clear();
             for (int ci = 0; ci < CpuThresholdPresets.Length; ci++)
             {
-                string cLabel = CpuThresholdPresets[ci].Key;
                 int cVal = CpuThresholdPresets[ci].Value;
+                string cLabel = GetCpuPresetLabel(cVal, CpuThresholdPresets[ci].Key);
                 PillButton cb = new PillButton();
                 cb.Text = cLabel;
                 cb.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
@@ -8550,18 +9232,31 @@ namespace EyeDock
             cpuRow.Controls.Add(cpuPlusBtn);
 
             RefreshStudioCpuButtons();
+
+            PillButton studioLangBtn = new PillButton();
+            studioLangBtn.Text = L10n.T("🌐 English", "🌐 العربية");
+            studioLangBtn.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
+            studioLangBtn.Size = new Size(88, 26);
+            studioLangBtn.Margin = new Padding(10, 3, 2, 0);
+            studioLangBtn.CornerRadius = 10;
+            studioLangBtn.FillColor = Color.FromArgb(20, 48, 62);
+            studioLangBtn.BorderColor = ColCyan;
+            studioLangBtn.TextColor = Color.White;
+            studioLangBtn.Click += delegate { SwitchLanguage(L10n.IsEn ? "ar" : "en"); };
+            cpuRow.Controls.Add(studioLangBtn);
+
             _customizePanel.Controls.Add(cpuRow);
 
             // Row: Exclusive Power Toggles (Ghost Stealth, 20-20-20 Eye Care, Clipboard Vault, Run at Windows Startup)
             FlowLayoutPanel togglesRow = new FlowLayoutPanel();
-            togglesRow.FlowDirection = FlowDirection.RightToLeft;
+            togglesRow.FlowDirection = L10n.IsEn ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
             togglesRow.WrapContents = false;
             togglesRow.BackColor = Color.Transparent;
             togglesRow.Size = new Size(DockW - 28, 34);
             togglesRow.Location = new Point(14, 290);
 
             PillButton stealthBtn = CreateTogglePill(
-                "👻 شفافية الهدوء",
+                L10n.T("👻 شفافية الهدوء", "👻 Stealth Fade"),
                 _eyeSettings.StealthIdle,
                 ColCyan);
             stealthBtn.Click += delegate
@@ -8578,7 +9273,7 @@ namespace EyeDock
             togglesRow.Controls.Add(stealthBtn);
 
             PillButton eyeCareBtn = CreateTogglePill(
-                "👁 حارس راحة العين (20د)",
+                L10n.T("👁 حارس راحة العين (20د)", "👁 Eye Care (20m)"),
                 _eyeSettings.EyeCareEnabled,
                 ColSuccess);
             eyeCareBtn.Click += delegate
@@ -8591,7 +9286,7 @@ namespace EyeDock
             togglesRow.Controls.Add(eyeCareBtn);
 
             PillButton clipToggleBtn = CreateTogglePill(
-                "📋 الحافظة الذكية",
+                L10n.T("📋 الحافظة الذكية", "📋 Smart Clipboard"),
                 _eyeSettings.ClipboardEnabled,
                 Color.FromArgb(244, 63, 94));
             clipToggleBtn.Click += delegate
@@ -8603,7 +9298,7 @@ namespace EyeDock
             togglesRow.Controls.Add(clipToggleBtn);
 
             PillButton startupBtn = CreateTogglePill(
-                "🚀 تشغيل مع ويندوز",
+                L10n.T("🚀 تشغيل مع ويندوز", "🚀 Start w/ Windows"),
                 StartupManager.IsStartupEnabled(),
                 Color.FromArgb(245, 158, 11));
             startupBtn.Click += delegate
@@ -8619,11 +9314,13 @@ namespace EyeDock
             _customizePanel.Controls.Add(togglesRow);
 
             Label tip = new Label();
-            tip.Text = "اختر عيناً واحدة أو عينين متناسقتين من الأعلى  •  حد توقف المعالج قابل للتخصيص (10%–95% أو معطّل)  •  Ctrl + العجلة لحجم العين";
+            tip.Text = L10n.T(
+                "اختر عيناً أو عينين متناسقتين بالأعلى  •  بدّل اللغة AR/EN فوراً  •  حد CPU (10%–95% أو معطّل)  •  Ctrl + العجلة لحجم العين",
+                "Pick Single or Paired eyes above  •  Switch AR/EN instantly  •  CPU limit (10%–95% or Off)  •  Ctrl+Wheel to resize");
             tip.Font = new Font("Segoe UI", 7.9f, FontStyle.Regular);
             tip.ForeColor = ColMuted;
             tip.BackColor = Color.Transparent;
-            tip.RightToLeft = RightToLeft.Yes;
+            tip.RightToLeft = L10n.Rtl;
             tip.TextAlign = ContentAlignment.MiddleLeft;
             tip.Size = new Size(DockW - 28, 20);
             tip.Location = new Point(14, CustomizeH - 26);
@@ -8678,14 +9375,14 @@ namespace EyeDock
 
             if (_activeCategory == "shelf" && !_searchAllCategories)
             {
-                PillButton addFilesBtn = CreateChip("➕ إضافة ملفات للرف...", true, ColCyan);
+                PillButton addFilesBtn = CreateChip(L10n.T("➕ إضافة ملفات للرف...", "➕ Add Files..."), true, ColCyan);
                 addFilesBtn.Click += delegate
                 {
                     _collapseTimer.Stop();
                     using (OpenFileDialog ofd = new OpenFileDialog())
                     {
                         ofd.Multiselect = true;
-                        ofd.Title = "اختر ملفات لإضافتها إلى الرف السريع في EyeDock";
+                        ofd.Title = L10n.T("اختر ملفات لإضافتها إلى الرف السريع في EyeDock", "Select files to add to the EyeDock Drop Shelf");
                         if (ofd.ShowDialog() == DialogResult.OK)
                         {
                             int n = _store.AddPathsToShelf(ofd.FileNames);
@@ -8693,27 +9390,29 @@ namespace EyeDock
                             {
                                 UpdateCounts();
                                 RenderList();
-                                ShowFlashStatus(string.Format("🧲 أُضيف {0} ملف إلى الرف ✓", n), ColCyan);
+                                ShowFlashStatus(string.Format(L10n.T("🧲 أُضيف {0} ملف إلى الرف ✓", "🧲 Added {0} file(s) to Shelf ✓"), n), ColCyan);
                             }
                         }
                     }
                 };
                 _filterBar.Controls.Add(addFilesBtn);
 
-                PillButton clearShelfBtn = CreateChip("🗑 تفريغ الرف", false, ColDanger);
+                PillButton clearShelfBtn = CreateChip(L10n.T("🗑 تفريغ الرف", "🗑 Clear Shelf"), false, ColDanger);
                 clearShelfBtn.Click += delegate
                 {
                     _store.ClearShelf();
                     UpdateCounts();
                     RenderList();
-                    ShowFlashStatus("تم تفريغ الرف السريع", ColMuted);
+                    ShowFlashStatus(L10n.T("تم تفريغ الرف السريع", "Drop Shelf cleared"), ColMuted);
                 };
                 _filterBar.Controls.Add(clearShelfBtn);
             }
             else if (_activeCategory == "clipboard" && !_searchAllCategories)
             {
                 Color rose = Color.FromArgb(244, 63, 94);
-                string capText = _eyeSettings.ClipboardEnabled ? "● الالتقاط مفعّل" : "⏸ الالتقاط متوقف";
+                string capText = _eyeSettings.ClipboardEnabled
+                    ? L10n.T("● الالتقاط مفعّل", "● Capture On")
+                    : L10n.T("⏸ الالتقاط متوقف", "⏸ Capture Paused");
                 PillButton toggleCap = CreateChip(capText, _eyeSettings.ClipboardEnabled, _eyeSettings.ClipboardEnabled ? ColSuccess : ColDanger);
                 toggleCap.Click += delegate
                 {
@@ -8723,27 +9422,44 @@ namespace EyeDock
                 };
                 _filterBar.Controls.Add(toggleCap);
 
-                PillButton clearClip = CreateChip("🗑 مسح غير المثبّت", false, rose);
+                PillButton clearClip = CreateChip(L10n.T("🗑 مسح غير المثبّت", "🗑 Clear Unpinned"), false, rose);
                 clearClip.Click += delegate
                 {
                     _store.ClearUnpinnedClipboard();
                     UpdateCounts();
                     RenderList();
-                    ShowFlashStatus("تم مسح الحافظة (مع بقاء المثبّت 📌)", ColSuccess);
+                    ShowFlashStatus(L10n.T("تم مسح الحافظة (مع بقاء المثبّت 📌)", "Clipboard cleared (pinned kept 📌)"), ColSuccess);
                 };
                 _filterBar.Controls.Add(clearClip);
             }
+            else if (_activeCategory == "notes" && !_searchAllCategories)
+            {
+                Color noteGold = Color.FromArgb(234, 179, 8);
+                PillButton newNoteBtn = CreateChip(L10n.T("➕ ملاحظة جديدة", "➕ New Note"), true, noteGold);
+                newNoteBtn.Click += delegate { OpenNoteEditor(null); };
+                _filterBar.Controls.Add(newNoteBtn);
+
+                PillButton clearNotes = CreateChip(L10n.T("🗑 مسح غير المثبّت", "🗑 Clear Unpinned"), false, ColDanger);
+                clearNotes.Click += delegate
+                {
+                    _store.ClearUnpinnedNotes();
+                    UpdateCounts();
+                    RenderList();
+                    ShowFlashStatus(L10n.T("تم مسح الملاحظات غير المثبّتة", "Cleared unpinned notes"), ColMuted);
+                };
+                _filterBar.Controls.Add(clearNotes);
+            }
             else
             {
-                AddSortChip("الأكثر استخداماً", SortMode.MostUsed);
-                AddSortChip("الأحدث", SortMode.Newest);
-                AddSortChip("الأكبر", SortMode.Largest);
-                AddSortChip("أ - ي", SortMode.Name);
+                AddSortChip(L10n.T("الأكثر استخداماً", "Most Used"), SortMode.MostUsed);
+                AddSortChip(L10n.T("الأحدث", "Newest"), SortMode.Newest);
+                AddSortChip(L10n.T("الأكبر", "Largest"), SortMode.Largest);
+                AddSortChip(L10n.T("أ - ي", "A - Z"), SortMode.Name);
 
                 List<string> drives = _store.GetIndexedDrives();
                 if (drives.Count > 1)
                 {
-                    AddDriveChip("كل الأقراص", "ALL");
+                    AddDriveChip(L10n.T("كل الأقراص", "All Drives"), "ALL");
                     for (int i = 0; i < Math.Min(drives.Count, 4); i++)
                     {
                         AddDriveChip(drives[i], drives[i]);
@@ -8769,7 +9485,7 @@ namespace EyeDock
             _extFilterBar.Controls.Clear();
 
             Color docAmber = Color.FromArgb(255, 159, 10);
-            PillButton allBtn = CreateChip("كل الصيغ", _activeExtFilter == "ALL", docAmber);
+            PillButton allBtn = CreateChip(L10n.T("كل الصيغ", "All Types"), _activeExtFilter == "ALL", docAmber);
             allBtn.Click += delegate
             {
                 _activeExtFilter = "ALL";
@@ -9185,6 +9901,7 @@ namespace EyeDock
             if ((_expanded || _eyeCareBreakActive) && Bounds.Contains(cur)) return;
             if (_searchBox.Focused && _searchBox.Text.Trim().Length > 0) return;
             if (_previewOverlay != null && _previewOverlay.Visible) return;
+            if (_noteEditorOverlay != null && _noteEditorOverlay.Visible) return;
             Collapse();
         }
 
@@ -9251,13 +9968,14 @@ namespace EyeDock
             if (!changed) return;
 
             CloseQuickLook();
+            CloseNoteEditor();
             _customizeOpen = false;
             _activeCategory = key;
             _searchBox.Text = "";
             InvalidateCategoryPills(); _barPanel.Invalidate(); _dropdownPanel.Invalidate();
 
             CategoryMeta meta = FileIndexStore.GetCategoryMeta(key);
-            _panelTitleLabel.Text = string.Format("{0} {1}", meta.Icon, meta.Label);
+            _panelTitleLabel.Text = string.Format("{0} {1}", meta.Icon, meta.DisplayLabel);
             _panelTitleLabel.ForeColor = meta.Accent;
 
             _activeExtFilter = "ALL";
@@ -9278,29 +9996,35 @@ namespace EyeDock
             if (_activeCategory == "shelf" && !_searchAllCategories && _searchBox.Text.Length == 0)
             {
                 _panelHintLabel.Text = total > 0
-                    ? string.Format("الرف السريع ({0}) • اسحب أي ملف للخارج لإرساله لأي نافذة", total)
-                    : "اسحب ملفاتك من سطح المكتب أو المتصفح وأفلتها فوق العين";
+                    ? string.Format(L10n.T("الرف السريع ({0}) • اسحب أي ملف للخارج لإرساله لأي نافذة", "Drop Shelf ({0}) • Drag any item out to any window"), total)
+                    : L10n.T("اسحب ملفاتك من سطح المكتب أو المتصفح وأفلتها فوق العين", "Drag files from Desktop or Browser and drop onto the Eye");
             }
             else if (_activeCategory == "clipboard" && !_searchAllCategories && _searchBox.Text.Length == 0)
             {
-                _panelHintLabel.Text = string.Format("الحافظة ({0}) • نقرة لنسخ أي نص أو لون أو ملف مجدداً", total);
+                _panelHintLabel.Text = string.Format(L10n.T("الحافظة ({0}) • نقرة لنسخ أي نص أو لون أو ملف مجدداً", "Clipboard ({0}) • Click to copy any text, color, or file"), total);
+            }
+            else if (_activeCategory == "notes" && !_searchAllCategories && _searchBox.Text.Length == 0)
+            {
+                _panelHintLabel.Text = string.Format(L10n.T("ملاحظات ({0}) • نقرة لتعديل أي ملاحظة أو ➕ لكتابة جديدة", "Notes ({0}) • Click to edit or ➕ to write a new note"), total);
             }
             else
             {
                 _panelHintLabel.Text = total > 4
-                    ? string.Format("عرض {0} من {1} • مرّر أو استخدم ↑↓", shown, total)
-                    : string.Format("الإجمالي: {0}", total);
+                    ? string.Format(L10n.T("عرض {0} من {1} • مرّر أو استخدم ↑↓", "Showing {0} of {1} • Scroll or use ↑↓"), shown, total)
+                    : string.Format(L10n.T("الإجمالي: {0}", "Total: {0}"), total);
             }
 
             string emptyMsg;
             if (_store.IsScanning)
-                emptyMsg = "جاري فحص الأقراص وتجهيز الفهرس...";
+                emptyMsg = L10n.T("جاري فحص الأقراص وتجهيز الفهرس...", "Scanning drives and building index...");
             else if (_activeCategory == "shelf" && _searchBox.Text.Length == 0)
-                emptyMsg = "🧲 الرف السريع فارغ حالياً\r\nاسحب أي ملف أو صورة أو مجلد وأفلته فوق العين للاحتفاظ به هنا ونقله بين البرامج!";
+                emptyMsg = L10n.T("🧲 الرف السريع فارغ حالياً\r\nاسحب أي ملف أو صورة أو مجلد وأفلته فوق العين للاحتفاظ به هنا ونقله بين البرامج!", "🧲 Drop Shelf is empty\r\nDrag and drop any file, image, or folder onto the Eye to hold and move it between apps!");
             else if (_activeCategory == "clipboard" && _searchBox.Text.Length == 0)
-                emptyMsg = "📋 الحافظة الذكية جاهزة\r\nانسخ أي نص أو رابط أو لون (#HEX) أو ملف ليظهر هنا تلقائياً!";
+                emptyMsg = L10n.T("📋 الحافظة الذكية جاهزة\r\nانسخ أي نص أو رابط أو لون (#HEX) أو ملف ليظهر هنا تلقائياً!", "📋 Smart Clipboard is ready\r\nCopy any text, link, #HEX color, or file to capture it here automatically!");
+            else if (_activeCategory == "notes" && _searchBox.Text.Length == 0)
+                emptyMsg = L10n.T("📝 لا توجد ملاحظات بعد\r\nاضغط على (➕ ملاحظة جديدة) بالأعلى لكتابة ملاحظتك الأولى!", "📝 No notes yet\r\nClick (➕ New Note) above to write your first quick note!");
             else
-                emptyMsg = "لا توجد نتائج مطابقة للبحث";
+                emptyMsg = L10n.T("لا توجد نتائج مطابقة للبحث", "No matching results found");
 
             bool autoSelect = _searchBox.Text.Trim().Length > 0;
             _cardList.SetData(items, _store.GetPinnedSnapshot(), emptyMsg, autoSelect);
@@ -9324,22 +10048,23 @@ namespace EyeDock
                 if (item.ActionKind == CardActionKind.ClipboardText ||
                     item.ActionKind == CardActionKind.ClipboardColor ||
                     item.ActionKind == CardActionKind.ClipboardLink ||
-                    item.ActionKind == CardActionKind.CalcResult)
+                    item.ActionKind == CardActionKind.CalcResult ||
+                    item.ActionKind == CardActionKind.NoteItem)
                 {
                     Clipboard.SetText(item.ExtraPayload ?? item.Name ?? "");
-                    ShowFlashStatus("📋 تم النسخ إلى الحافظة ✓", ColSuccess);
+                    ShowFlashStatus(L10n.T("📋 تم النسخ إلى الحافظة ✓", "📋 Copied to clipboard ✓"), ColSuccess);
                 }
                 else if (!string.IsNullOrEmpty(item.Path) && (File.Exists(item.Path) || Directory.Exists(item.Path)))
                 {
                     StringCollection sc = new StringCollection();
                     sc.Add(item.Path);
                     Clipboard.SetFileDropList(sc);
-                    ShowFlashStatus("📎 تم نسخ الملف (جاهز للصق Ctrl+V في أي برنامج) ✓", ColSuccess);
+                    ShowFlashStatus(L10n.T("📎 تم نسخ الملف (جاهز للصق Ctrl+V في أي برنامج) ✓", "📎 File copied (ready to paste with Ctrl+V) ✓"), ColSuccess);
                 }
                 else if (!string.IsNullOrEmpty(item.Path))
                 {
                     Clipboard.SetText(item.Path);
-                    ShowFlashStatus("📋 تم نسخ المسار ✓", ColSuccess);
+                    ShowFlashStatus(L10n.T("📋 تم نسخ المسار ✓", "📋 Path copied ✓"), ColSuccess);
                 }
             }
             catch { }
@@ -9349,10 +10074,16 @@ namespace EyeDock
         {
             if (item == null) return;
 
+            if (item.ActionKind == CardActionKind.NoteItem)
+            {
+                OpenNoteEditor(item);
+                return;
+            }
+
             if (item.ActionKind == CardActionKind.CalcResult)
             {
                 SafeSetClipboardText(item.ExtraPayload ?? "");
-                ShowFlashStatus(string.Format("🧮 تم نسخ النتيجة ({0}) ✓", item.ExtraPayload), ColSuccess);
+                ShowFlashStatus(string.Format(L10n.T("🧮 تم نسخ النتيجة ({0}) ✓", "🧮 Copied result ({0}) ✓"), item.ExtraPayload), ColSuccess);
                 TriggerBlink();
                 return;
             }
@@ -9362,7 +10093,7 @@ namespace EyeDock
                 item.ActionKind == CardActionKind.ClipboardLink)
             {
                 SafeSetClipboardText(item.ExtraPayload ?? "");
-                ShowFlashStatus("📋 تم النسخ للحافظة (جاهز للصق Ctrl+V) ✓", ColSuccess);
+                ShowFlashStatus(L10n.T("📋 تم النسخ للحافظة (جاهز للصق Ctrl+V) ✓", "📋 Copied to clipboard (Ctrl+V ready) ✓"), ColSuccess);
                 TriggerBlink();
                 return;
             }
@@ -9411,7 +10142,7 @@ namespace EyeDock
                         try { NativeMethods.SHEmptyRecycleBin(IntPtr.Zero, null, NativeMethods.SHERB_NOCONFIRMATION | NativeMethods.SHERB_NOPROGRESSUI); }
                         catch { }
                     });
-                    ShowFlashStatus("🗑️ تم إفراغ سلة المحذوفات ✓", ColSuccess);
+                    ShowFlashStatus(L10n.T("🗑️ تم إفراغ سلة المحذوفات ✓", "🗑️ Recycle Bin emptied ✓"), ColSuccess);
                 }
                 else if (cmd == "cmd:taskmgr")
                 {
@@ -9438,7 +10169,7 @@ namespace EyeDock
             {
                 _store.RemoveMissing(path);
                 UpdateCounts();
-                _statusLabel.Text = "الملف غير موجود (تمت إزالته)";
+                _statusLabel.Text = L10n.T("الملف غير موجود (تمت إزالته)", "File missing (removed)");
                 _statusLabel.ForeColor = ColDanger;
                 RenderList();
                 return;
@@ -9488,7 +10219,9 @@ namespace EyeDock
         {
             try
             {
-                if (string.IsNullOrEmpty(path) || path.StartsWith("clip://", StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrEmpty(path) ||
+                    path.StartsWith("clip://", StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith("note://", StringComparison.OrdinalIgnoreCase))
                     return;
                 if (path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
                 {
@@ -9511,7 +10244,7 @@ namespace EyeDock
         private void TriggerScan()
         {
             if (_store.IsScanning) return;
-            _statusLabel.Text = "جاري الفحص...";
+            _statusLabel.Text = L10n.T("جاري الفحص...", "Scanning...");
             _statusLabel.ForeColor = ColAccent;
 
             _store.StartScan(
@@ -9537,7 +10270,7 @@ namespace EyeDock
                         {
                             UpdateCounts();
                             RebuildFilterChips();
-                            _statusLabel.Text = "تم التحديث ✓";
+                            _statusLabel.Text = L10n.T("تم التحديث ✓", "Index updated ✓");
                             _statusLabel.ForeColor = ColSuccess;
                             if (!string.IsNullOrEmpty(_activeCategory)) RenderList();
                         });
@@ -9559,6 +10292,8 @@ namespace EyeDock
 
         private void CleanupNativeHandles()
         {
+            if (_cleanedUp) return;
+            _cleanedUp = true;
             _tickTimer.Stop();
             _guardTimer.Stop();
             _collapseTimer.Stop();
@@ -9576,6 +10311,7 @@ namespace EyeDock
             _store.Save();
             _store.SaveShelf();
             _store.SaveClipboard();
+            _store.SaveNotes();
             if (_trayIcon != null)
             {
                 _trayIcon.Visible = false;
@@ -9585,6 +10321,7 @@ namespace EyeDock
 
         private void ExitApp()
         {
+            RestartForLanguage = false;
             CleanupNativeHandles();
             Application.Exit();
         }
@@ -9610,11 +10347,23 @@ namespace EyeDock
                 Application.SetCompatibleTextRenderingDefault(false);
                 try
                 {
-                    Application.Run(new EyeDockForm());
+                    bool keepRunning = true;
+                    bool reopenStudio = false;
+                    string reopenCat = null;
+                    while (keepRunning)
+                    {
+                        using (EyeDockForm form = new EyeDockForm(reopenStudio, reopenCat))
+                        {
+                            Application.Run(form);
+                            keepRunning = form.RestartForLanguage;
+                            reopenStudio = form.ReopenStudioAfterRestart;
+                            reopenCat = form.ReopenCategoryAfterRestart;
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v6.2", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v6.3", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }

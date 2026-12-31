@@ -1,12 +1,12 @@
 <div align="center">
 
-# 👁️ EyeDock v6.2 — 22 Living Eyes HD (Single or Harmonious Pair) + Dynamic CPU Guard
+# 👁️ EyeDock v6.3 — 22 Living Eyes HD + Bilingual (AR/EN) + Quick Notes + CPU Guard
 
-**عين واحدة أو زوج عينين متناسقتين (22 تصميماً واقعياً وأنمي HD) وجزيرة ديناميكية ذكية لويندوز 10 و 11 مع تحكم كامل بحد توقف المعالج — بدون بايثون وبدون أي مكتبات خارجية!**  
-*32-Bit Per-Pixel Alpha Floating Living Eye or Symmetrical Pair (2x/4x Retina Supersampled) & Dynamic Island Hub — Native Windows `.exe`, Zero Dependencies.*
+**تحويل كامل بين العربية (RTL) والإنجليزية (LTR)، وملاحظات سريعة بعد الحافظة، و22 عيناً حية فائقة الدقة (عين واحدة أو زوج متناسق)، مع تحكم بحد توقف المعالج — بدون بايثون وبدون أي مكتبات خارجية!**  
+*32-Bit Per-Pixel Alpha Floating Living Eye or Symmetrical Pair, Full Arabic/English UI Switching, Quick Notes & Dynamic Island Hub — Native Windows `.exe`, Zero Dependencies.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0A84FF?style=for-the-badge&logo=windows)
-![Version](https://img.shields.io/badge/Release-v6.2%20Pair%20Eyes-30D158?style=for-the-badge)
+![Version](https://img.shields.io/badge/Release-v6.3%20AR%2FEN%20%2B%20Notes-30D158?style=for-the-badge)
 ![Living Eyes](https://img.shields.io/badge/Living%20Eyes-22%20HD%20Species-BF5AF2?style=for-the-badge)
 ![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.0%25-FF9F0A?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-F43F5E?style=for-the-badge)
@@ -30,7 +30,18 @@
 
 ---
 
-## 🌟 ما الجديد في تحديث `v6.2`؟ | What's New in v6.2?
+## 🌟 ما الجديد في تحديث `v6.3`؟ | What's New in v6.3?
+
+- **🌐 لغة عربية (RTL) / إنجليزية (LTR) كاملة (Full App Localization):**
+  - زر **`🌐 EN` / `🌐 عربي`** في الشريط العلوي، وداخل **استوديو العين**، وضمن قائمة **`🌐 اللغة / Language`** عند النقر بزر الماوس الأيمن.
+  - عند التبديل يتغيّر **التطبيق بأكمله** فوراً (التبويبات، الاستوديو، أسماء الـ 22 عيناً، الألوان، القوائم، البطاقات واتجاهها، شريط البحث، رسائل الحالة، والأوامر السريعة) دون إغلاق العملية أو فقدان التبويب المفتوح.
+- **📝 تبويب الملاحظات السريعة (`ملاحظات` / `Notes`) بعد الحافظة مباشرة:**
+  - إضافة التبويب الثامن **`📝 ملاحظات`** بجانب **`📋 الحافظة`** مع محرر بسيط ومباشر داخل النافذة (`➕ ملاحظة جديدة`).
+  - دعم عنوان اختياري (يؤخذ تلقائياً من أول سطر)، وحفظ فوري عبر **`Ctrl+S`** في ملف `notes.json`، وتعديل، ونسخ، وتثبيت **`📌`**، وحذف، ومعاينة سريعة **`F3`**، وبحث شامل داخل الملاحظات.
+
+---
+
+## ✨ أبرز ما في تحديث `v6.2` | Highlights from v6.2
 
 - **👀 وضع العين الواحدة أو العينين المتناسقتين (`1` / `2` Eyes):**
   - يمكنك الآن التبديل فوراً بين **`👁 عين واحدة`** و**`👀 عينان متناسقتان`** لجميع الـ 22 عيناً، مع **انعكاس متناظر ذكي** يجعل الرموش والحواجب تتجه للخارج بتناسق طبيعي (بما فيها عين `عسلية` المائلة أصلاً لليمين!).
