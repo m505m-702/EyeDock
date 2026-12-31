@@ -1,4 +1,4 @@
-﻿// EyeDock v6.1 - 22 Ultra-Real & Anime HD Living Eyes + Dynamic CPU Guard + Dynamic Island Hub (C# 5.0 / .NET 4.x)
+﻿// EyeDock v6.2 - 22 Ultra-Real & Anime HD Living Eyes (Single or Paired) + Dynamic CPU Guard (C# 5.0 / .NET 4.x)
 // Zero Python, Zero External Dependencies. Compiles natively via Windows built-in csc.exe.
 // Exclusive v6.0 Features:
 //   - 32-Bit Per-Pixel Alpha Layered Window + 2x/4x Supersampled HD Eye Engine (Zero Jagged Edges!)
@@ -183,6 +183,12 @@ namespace EyeDock
         [DataMember]
         public bool InitializedCpuV61;
 
+        [DataMember]
+        public int EyeCount;
+
+        [DataMember]
+        public bool InitializedPairV62;
+
         public EyeSettings()
         {
             Shape = "real_human";
@@ -199,6 +205,8 @@ namespace EyeDock
             CpuGuardEnabled = true;
             CpuPauseThreshold = 30;
             InitializedCpuV61 = true;
+            EyeCount = 1;
+            InitializedPairV62 = true;
         }
 
         public void Normalize()
@@ -220,6 +228,12 @@ namespace EyeDock
                 CpuPauseThreshold = 30;
                 InitializedCpuV61 = true;
             }
+            if (!InitializedPairV62)
+            {
+                EyeCount = 1;
+                InitializedPairV62 = true;
+            }
+            if (EyeCount != 2) EyeCount = 1;
             if (CpuPauseThreshold < 10 || CpuPauseThreshold > 95) CpuPauseThreshold = 30;
             if (EyeCareMinutes < 5 || EyeCareMinutes > 120) EyeCareMinutes = 20;
         }
@@ -935,9 +949,11 @@ namespace EyeDock
         private int _bufFactor;
 
         public Action<Graphics, RectangleF> RenderCallback;
+        public int EyeCount { get; set; }
 
         public EyeOverlayForm()
         {
+            EyeCount = 1;
             Text = "EyeDock_LivingEye";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
@@ -974,8 +990,9 @@ namespace EyeDock
                 SetBounds(screenX, screenY, width, height);
             }
 
-            // Automatically boost to 4x Supersampling (16x subpixel AA) on compact/micro sizes so details stay razor-sharp!
-            int ssFactor = width < 80 ? 4 : 2;
+            // Automatically boost to 4x Supersampling (16x subpixel AA) when each eye is compact/micro so details stay razor-sharp!
+            int singleEyeW = EyeCount == 2 ? (width / 2) : width;
+            int ssFactor = singleEyeW < 80 ? 4 : 2;
             int ssW = width * ssFactor;
             int ssH = height * ssFactor;
             if (_ssBuffer == null || _finalBuffer == null || _bufW != width || _bufH != height || _bufFactor != ssFactor)
@@ -1154,6 +1171,98 @@ namespace EyeDock
                    shape == "horror" || shape == "cute" || shape == "diamond" ||
                    shape == "sharingan" || shape == "galaxy" || shape == "phoenix" ||
                    shape == "cyber" || shape == "masonic";
+        }
+
+        public static float GetPairGapUnits(string shape)
+        {
+            if (shape == "cat" || shape == "wolf") return 14f;
+            if (shape == "phoenix" || shape == "masonic" || shape == "dragon") return 10f;
+            if (shape == "stoic" || shape == "sunset") return 2f;
+            if (shape == "teary" || shape == "lime_leaf") return -6f;
+            if (shape == "citrus") return -18f;
+            if (shape == "owl" || shape == "honey" || shape == "cute") return -12f;
+            return -10f;
+        }
+
+        private static bool IsRightOrientedEye(string shape)
+        {
+            // honey sweeps its outer curled lashes toward the right side of the canvas
+            return shape == "honey";
+        }
+
+        public static void DrawEyeOrPair(
+            Graphics g,
+            RectangleF bounds,
+            string shape,
+            Color irisColor,
+            float lookX,
+            float lookY,
+            float blink,
+            bool hovered,
+            float glowPhase,
+            float holdProgress,
+            bool isDragging,
+            bool isDropTarget,
+            int eyeCount)
+        {
+            if (eyeCount != 2)
+            {
+                DrawEye(g, bounds, shape, irisColor, lookX, lookY, blink, hovered, glowPhase, holdProgress, isDragging, isDropTarget);
+                return;
+            }
+
+            if (bounds.Width < 16f || bounds.Height < 6f) return;
+
+            float gapUnits = GetPairGapUnits(shape);
+            float totalCanonW = 96f * 2f + gapUnits;
+            float totalCanonH = 52f;
+            float unitScale = Math.Min(bounds.Width / totalCanonW, bounds.Height / totalCanonH);
+            float drawnW = totalCanonW * unitScale;
+            float drawnH = totalCanonH * unitScale;
+            float leftX = bounds.X + (bounds.Width - drawnW) / 2f;
+            float topY = bounds.Y + (bounds.Height - drawnH) / 2f;
+            float eyeW = 96f * unitScale;
+
+            RectangleF leftRect = new RectangleF(leftX, topY, eyeW, drawnH);
+            RectangleF rightRect = new RectangleF(leftX + (96f + gapUnits) * unitScale, topY, eyeW, drawnH);
+
+            bool rightOriented = IsRightOrientedEye(shape);
+            DrawEyeSlot(g, leftRect, rightOriented, shape, irisColor, lookX, lookY, blink, hovered, glowPhase, holdProgress, isDragging, isDropTarget);
+            DrawEyeSlot(g, rightRect, !rightOriented, shape, irisColor, lookX, lookY, blink, hovered, glowPhase, holdProgress, isDragging, isDropTarget);
+        }
+
+        private static void DrawEyeSlot(
+            Graphics g,
+            RectangleF slotRect,
+            bool mirrorX,
+            string shape,
+            Color irisColor,
+            float lookX,
+            float lookY,
+            float blink,
+            bool hovered,
+            float glowPhase,
+            float holdProgress,
+            bool isDragging,
+            bool isDropTarget)
+        {
+            GraphicsState st = g.Save();
+            try
+            {
+                if (mirrorX)
+                {
+                    float mcx = slotRect.X + slotRect.Width / 2f;
+                    g.TranslateTransform(mcx, 0f);
+                    g.ScaleTransform(-1f, 1f);
+                    g.TranslateTransform(-mcx, 0f);
+                }
+                // Pass negated lookX on mirrored eye so BOTH pupils track the cursor in the exact same screen direction!
+                DrawEye(g, slotRect, shape, irisColor, mirrorX ? -lookX : lookX, lookY, blink, hovered, glowPhase, holdProgress, isDragging, isDropTarget);
+            }
+            finally
+            {
+                g.Restore(st);
+            }
         }
 
         public static void DrawEye(
@@ -6438,13 +6547,14 @@ namespace EyeDock
     }
 
     // -----------------------------------------------------------------------
-    // Main Living EyeDock v6.1 Ultra-Real & Anime HD Dynamic Island Form
+    // Main Living EyeDock v6.2 Ultra-Real & Anime HD Dynamic Island Form
     // -----------------------------------------------------------------------
 
     public class EyeDockForm : Form
     {
         private const int BaseEyeW = 94;
         private const int BaseEyeH = 52;
+        private const int BasePairGap = 0;
         private const int DockW = 684;
         private const int BarH = 94;
         private const int PanelH = 454;
@@ -6498,6 +6608,7 @@ namespace EyeDock
 
         private EyeOverlayForm _eyeOverlay;
         private SmoothPanel _studioMacroPreview;
+        private readonly List<PillButton> _studioPairBtns = new List<PillButton>();
         private readonly List<PillButton> _studioSizeBtns = new List<PillButton>();
         private readonly List<PillButton> _studioCpuBtns = new List<PillButton>();
         private Label _studioCpuBadge;
@@ -6571,12 +6682,55 @@ namespace EyeDock
 
         private int CurrentEyeW
         {
-            get { return Math.Max(34, (int)Math.Round(BaseEyeW * _eyeSettings.EyeScale)); }
+            get
+            {
+                int baseW = _eyeSettings.EyeCount == 2 ? (BaseEyeW * 2 + BasePairGap) : BaseEyeW;
+                int minW = _eyeSettings.EyeCount == 2 ? 70 : 34;
+                return Math.Max(minW, (int)Math.Round(baseW * _eyeSettings.EyeScale));
+            }
         }
 
         private int CurrentEyeH
         {
             get { return Math.Max(19, (int)Math.Round(BaseEyeH * _eyeSettings.EyeScale)); }
+        }
+
+        private void ApplyEyeCount(int count)
+        {
+            int next = count == 2 ? 2 : 1;
+            if (_eyeSettings.EyeCount == next) return;
+
+            Rectangle oldRect = GetEyeScreenRect();
+            int oldCenterX = oldRect.X + oldRect.Width / 2;
+            _eyeSettings.EyeCount = next;
+            _eyeSettings.InitializedPairV62 = true;
+
+            if (_eyeSettings.HasCustomPos && !(_eyeSettings.CustomX == -1 && _eyeSettings.CustomY == -1))
+            {
+                int newW = CurrentEyeW;
+                Rectangle scr = Screen.FromPoint(new Point(oldCenterX, oldRect.Y + oldRect.Height / 2)).Bounds;
+                _eyeSettings.CustomX = Math.Max(scr.Left + 2, Math.Min(scr.Right - newW - 2, oldCenterX - newW / 2));
+            }
+
+            _store.SaveSettings(_eyeSettings);
+            RefreshStudioPairButtons();
+            TriggerBlink();
+            UpdateLayoutBounds();
+            RefreshEyeOverlay();
+        }
+
+        private void RefreshStudioPairButtons()
+        {
+            for (int pi = 0; pi < _studioPairBtns.Count; pi++)
+            {
+                PillButton b = _studioPairBtns[pi];
+                int cnt = (int)b.Tag;
+                bool act = _eyeSettings.EyeCount == cnt;
+                b.FillColor = act ? Color.FromArgb(46, 32, 76) : ColPill;
+                b.BorderColor = act ? Color.FromArgb(191, 90, 242) : ColBorder;
+                b.TextColor = act ? Color.White : ColMuted;
+                b.Invalidate();
+            }
         }
 
         private void ApplyEyeScale(float newScale)
@@ -6686,20 +6840,20 @@ namespace EyeDock
             {
                 if (_monitor.LastPauseWasGame)
                 {
-                    SetTrayText("EyeDock v6.1 (متوقف: وضع اللعب)");
+                    SetTrayText("EyeDock v6.2 (متوقف: وضع اللعب)");
                 }
                 else if (_monitor.LastPauseWasCpu)
                 {
-                    SetTrayText(string.Format("EyeDock v6.1 (متوقف: CPU {0}% ≥ {1}%)", cpu, _eyeSettings.CpuPauseThreshold));
+                    SetTrayText(string.Format("EyeDock v6.2 (متوقف: CPU {0}% ≥ {1}%)", cpu, _eyeSettings.CpuPauseThreshold));
                 }
                 else
                 {
-                    SetTrayText("EyeDock v6.1 (متوقف مؤقتاً)");
+                    SetTrayText("EyeDock v6.2 (متوقف مؤقتاً)");
                 }
             }
             else
             {
-                SetTrayText(string.Format("EyeDock v6.1 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
+                SetTrayText(string.Format("EyeDock v6.2 ({0}) • CPU {1}%", _activeHotkeyLabel, cpu));
                 if (!_store.IsScanning && _statusLabel != null)
                 {
                     if (_eyeSettings.CpuGuardEnabled)
@@ -6733,7 +6887,7 @@ namespace EyeDock
             _eyeSettings = _store.LoadSettings();
             SyncMonitorSettings();
 
-            Text = "EyeDock v6.1";
+            Text = "EyeDock v6.2";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -6827,7 +6981,7 @@ namespace EyeDock
             catch { }
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
-            SetTrayText(string.Format("EyeDock v6.1 ({0} للبحث السريع)", _activeHotkeyLabel));
+            SetTrayText(string.Format("EyeDock v6.2 ({0} للبحث السريع)", _activeHotkeyLabel));
         }
 
         protected override void WndProc(ref Message m)
@@ -7148,6 +7302,16 @@ namespace EyeDock
             _eyeMenu.RightToLeft = RightToLeft.Yes;
             _eyeMenu.Items.Add("🎨 استوديو تخصيص العين والإعدادات", null, delegate { OpenCustomizePanel(); });
 
+            ToolStripMenuItem pairSubMenu = new ToolStripMenuItem("👀 عدد العيون (عين / عينان)");
+            ToolStripMenuItem oneEyeItem = new ToolStripMenuItem("👁 عين واحدة");
+            oneEyeItem.Tag = 1;
+            oneEyeItem.Click += delegate { ApplyEyeCount(1); };
+            ToolStripMenuItem twoEyesItem = new ToolStripMenuItem("👀 عينان متناسقتان");
+            twoEyesItem.Tag = 2;
+            twoEyesItem.Click += delegate { ApplyEyeCount(2); };
+            pairSubMenu.DropDownItems.Add(oneEyeItem);
+            pairSubMenu.DropDownItems.Add(twoEyesItem);
+
             ToolStripMenuItem sizeSubMenu = new ToolStripMenuItem("📏 حجم العين (تصغير / تكبير)");
             for (int si = 0; si < EyeScalePresets.Length; si++)
             {
@@ -7175,6 +7339,12 @@ namespace EyeDock
 
             _eyeMenu.Opening += delegate
             {
+                oneEyeItem.Checked = _eyeSettings.EyeCount != 2;
+                twoEyesItem.Checked = _eyeSettings.EyeCount == 2;
+                pairSubMenu.Text = _eyeSettings.EyeCount == 2
+                    ? "👀 عدد العيون (عينان)"
+                    : "👀 عدد العيون (عين واحدة)";
+
                 for (int si = 0; si < sizeSubMenu.DropDownItems.Count; si++)
                 {
                     ToolStripMenuItem mi = sizeSubMenu.DropDownItems[si] as ToolStripMenuItem;
@@ -7197,6 +7367,7 @@ namespace EyeDock
                     ? string.Format("⚙ حد توقف المعالج (CPU: {0}%)", _eyeSettings.CpuPauseThreshold)
                     : "⚙ حد توقف المعالج (CPU: معطّل)";
             };
+            _eyeMenu.Items.Add(pairSubMenu);
             _eyeMenu.Items.Add(sizeSubMenu);
             _eyeMenu.Items.Add(cpuSubMenu);
 
@@ -7298,7 +7469,7 @@ namespace EyeDock
             };
 
             _trayIcon = new NotifyIcon();
-            SetTrayText("EyeDock v6.1 (Alt+Space للبحث السريع)");
+            SetTrayText("EyeDock v6.2 (Alt+Space للبحث السريع)");
             try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { _trayIcon.Icon = SystemIcons.Application; }
             _trayIcon.ContextMenuStrip = _eyeMenu;
@@ -7365,6 +7536,7 @@ namespace EyeDock
             if (_eyeOverlay == null || _eyeOverlay.IsDisposed || _autoPaused) return;
             Rectangle r = GetEyeScreenRect();
             byte alphaByte = (byte)Math.Max(30, Math.Min(255, (int)Math.Round(_eyeMasterAlpha * 255.0)));
+            _eyeOverlay.EyeCount = _eyeSettings.EyeCount;
             _eyeOverlay.PresentEye(r.X, r.Y, r.Width, r.Height, alphaByte);
             if (_customizeOpen && _studioMacroPreview != null && _studioMacroPreview.Visible)
             {
@@ -7375,16 +7547,18 @@ namespace EyeDock
         private void BuildEyeOverlay()
         {
             _eyeOverlay = new EyeOverlayForm();
+            _eyeOverlay.EyeCount = _eyeSettings.EyeCount;
             _eyeOverlay.RenderCallback = delegate(Graphics g, RectangleF rect)
             {
                 Color iris = _eyeCareBreakActive ? Color.FromArgb(48, 209, 88) : Color.FromArgb(_eyeSettings.ColorArgb);
-                EyeRenderer.DrawEye(
+                EyeRenderer.DrawEyeOrPair(
                     g,
                     rect,
                     _eyeSettings.Shape,
                     iris,
                     _lookX, _lookY, _blinkAmount, _eyeHovered, _eyeGlowPhase,
-                    _eyeHoldProgress, _isDraggingEye, _isDropHovering);
+                    _eyeHoldProgress, _isDraggingEye, _isDropHovering,
+                    _eyeSettings.EyeCount);
             };
             _eyeOverlay.MouseEnter += delegate
             {
@@ -7507,7 +7681,7 @@ namespace EyeDock
             _barPanel.Controls.Add(styleLbl);
 
             _statusLabel = new Label();
-            _statusLabel.Text = "جاهز • EyeDock v6.1 HD";
+            _statusLabel.Text = "جاهز • EyeDock v6.2 HD";
             _statusLabel.Font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
             _statusLabel.ForeColor = ColMuted;
             _statusLabel.BackColor = Color.Transparent;
@@ -8030,7 +8204,7 @@ namespace EyeDock
             }
         }
 
-        // -- Customization Studio v6.1 (22 Ultra-HD Eyes + Macro Zoom + 6 Sizes + Dynamic CPU Guard) --
+        // -- Customization Studio v6.2 (22 Ultra-HD Eyes + 1/2 Pair Mode + Macro Zoom + 6 Sizes + Dynamic CPU Guard) --
 
         private void BuildCustomizePanel()
         {
@@ -8055,15 +8229,45 @@ namespace EyeDock
             doneBtn.Click += delegate { CloseCustomizePanel(); };
             _customizePanel.Controls.Add(doneBtn);
 
+            _studioPairBtns.Clear();
+            Font pairBtnFont = new Font("Segoe UI", 7.9f, FontStyle.Bold);
+            string oneLbl = "👁 عين واحدة";
+            string twoLbl = "👀 عينان";
+            int oneW = TextRenderer.MeasureText(oneLbl, pairBtnFont).Width + 16;
+            int twoW = TextRenderer.MeasureText(twoLbl, pairBtnFont).Width + 16;
+
+            PillButton twoBtn = new PillButton();
+            twoBtn.Text = twoLbl;
+            twoBtn.Font = pairBtnFont;
+            twoBtn.Size = new Size(twoW, 24);
+            twoBtn.Location = new Point(84, 10);
+            twoBtn.CornerRadius = 10;
+            twoBtn.Tag = 2;
+            twoBtn.Click += delegate { ApplyEyeCount(2); };
+            _studioPairBtns.Add(twoBtn);
+            _customizePanel.Controls.Add(twoBtn);
+
+            PillButton oneBtn = new PillButton();
+            oneBtn.Text = oneLbl;
+            oneBtn.Font = pairBtnFont;
+            oneBtn.Size = new Size(oneW, 24);
+            oneBtn.Location = new Point(84 + twoW + 6, 10);
+            oneBtn.CornerRadius = 10;
+            oneBtn.Tag = 1;
+            oneBtn.Click += delegate { ApplyEyeCount(1); };
+            _studioPairBtns.Add(oneBtn);
+            _customizePanel.Controls.Add(oneBtn);
+            RefreshStudioPairButtons();
+
             Label head = new Label();
-            head.Text = "🎨 استوديو العيون الحية فائقة الدقة (22 عيناً HD — v6.1)";
+            head.Text = "🎨 استوديو العيون الحية فائقة الدقة (22 عيناً HD — v6.2)";
             head.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
             head.ForeColor = ColText;
             head.BackColor = Color.Transparent;
             head.RightToLeft = RightToLeft.Yes;
             head.TextAlign = ContentAlignment.MiddleLeft;
-            head.Size = new Size(420, 22);
-            head.Location = new Point(DockW - 436, 10);
+            head.Size = new Size(370, 22);
+            head.Location = new Point(DockW - 386, 10);
             _customizePanel.Controls.Add(head);
 
             // Left Magnified Macro HD Live Preview Showcase Card (144 x 126)
@@ -8078,17 +8282,19 @@ namespace EyeDock
                 Color accent = Color.FromArgb(_eyeSettings.ColorArgb);
                 GraphicsHelper.FillAndStrokeRounded(g, 0.5f, 0.5f, _studioMacroPreview.Width - 1.5f, _studioMacroPreview.Height - 1.5f, 14f, Color.FromArgb(16, 18, 26), Color.FromArgb(120, accent), 1.2f);
 
-                EyeRenderer.DrawEye(
+                EyeRenderer.DrawEyeOrPair(
                     g,
                     new RectangleF(4f, 6f, _studioMacroPreview.Width - 8f, _studioMacroPreview.Height - 26f),
                     _eyeSettings.Shape,
                     accent,
                     _lookX, _lookY, _blinkAmount, true, _eyeGlowPhase,
-                    0f, false, false);
+                    0f, false, false,
+                    _eyeSettings.EyeCount);
 
                 using (Font tagF = new Font("Segoe UI", 7.4f, FontStyle.Bold))
                 {
-                    TextRenderer.DrawText(g, "معاينة مكبّرة HD", tagF,
+                    string pvText = _eyeSettings.EyeCount == 2 ? "معاينة الزوج HD" : "معاينة مكبّرة HD";
+                    TextRenderer.DrawText(g, pvText, tagF,
                         new Rectangle(0, _studioMacroPreview.Height - 19, _studioMacroPreview.Width, 17),
                         ColMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
@@ -8405,7 +8611,7 @@ namespace EyeDock
             _customizePanel.Controls.Add(togglesRow);
 
             Label tip = new Label();
-            tip.Text = "حد توقف المعالج قابل للتخصيص (10%–95% أو معطّل) من هنا أو من قائمة أيقونة شريط المهام  •  Ctrl + العجلة لحجم العين";
+            tip.Text = "اختر عيناً واحدة أو عينين متناسقتين من الأعلى  •  حد توقف المعالج قابل للتخصيص (10%–95% أو معطّل)  •  Ctrl + العجلة لحجم العين";
             tip.Font = new Font("Segoe UI", 7.9f, FontStyle.Regular);
             tip.ForeColor = ColMuted;
             tip.BackColor = Color.Transparent;
@@ -9400,7 +9606,7 @@ namespace EyeDock
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v6.1", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("EyeDock Startup Error:" + Environment.NewLine + ex.Message, "EyeDock v6.2", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }

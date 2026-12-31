@@ -1,15 +1,20 @@
 <div align="center">
 
-# 👁️ EyeDock v6.1 — 22 Ultra-Real & Anime HD Living Eyes + Dynamic CPU Guard
+# 👁️ EyeDock v6.2 — 22 Living Eyes HD (Single or Harmonious Pair) + Dynamic CPU Guard
 
-**22 عيناً حية فائقة الدقة والجمال (واقعية + أنمي HD) وجزيرة ديناميكية ذكية لويندوز 10 و 11 مع تحكم كامل بحد توقف المعالج — بدون بايثون وبدون أي مكتبات خارجية!**  
-*32-Bit Per-Pixel Alpha Floating Living Eye (2x/4x Retina Supersampled) & Dynamic Island Hub — Native Windows `.exe`, Zero Dependencies.*
+**عين واحدة أو زوج عينين متناسقتين (22 تصميماً واقعياً وأنمي HD) وجزيرة ديناميكية ذكية لويندوز 10 و 11 مع تحكم كامل بحد توقف المعالج — بدون بايثون وبدون أي مكتبات خارجية!**  
+*32-Bit Per-Pixel Alpha Floating Living Eye or Symmetrical Pair (2x/4x Retina Supersampled) & Dynamic Island Hub — Native Windows `.exe`, Zero Dependencies.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0A84FF?style=for-the-badge&logo=windows)
-![Version](https://img.shields.io/badge/Release-v6.1%20CPU%20Guard-30D158?style=for-the-badge)
+![Version](https://img.shields.io/badge/Release-v6.2%20Pair%20Eyes-30D158?style=for-the-badge)
 ![Living Eyes](https://img.shields.io/badge/Living%20Eyes-22%20HD%20Species-BF5AF2?style=for-the-badge)
 ![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.0%25-FF9F0A?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-F43F5E?style=for-the-badge)
+
+<br/>
+
+### 👀 وضع العينين المتناسقتين في تحديث `v6.2` | 22 Symmetrical Living Eye Pairs
+![EyeDock v6.2 22 Symmetrical Eye Pairs](./assets/hd_paired_eyes.png)
 
 <br/>
 
@@ -25,7 +30,16 @@
 
 ---
 
-## 🌟 ما الجديد في تحديث `v6.1`؟ | What's New in v6.1?
+## 🌟 ما الجديد في تحديث `v6.2`؟ | What's New in v6.2?
+
+- **👀 وضع العين الواحدة أو العينين المتناسقتين (`1` / `2` Eyes):**
+  - يمكنك الآن التبديل فوراً بين **`👁 عين واحدة`** و**`👀 عينان متناسقتان`** لجميع الـ 22 عيناً، مع **انعكاس متناظر ذكي** يجعل الرموش والحواجب تتجه للخارج بتناسق طبيعي (بما فيها عين `عسلية` المائلة أصلاً لليمين!).
+  - **تتبّع متزامن للماوس ورمش موحّد:** تتحرك كلتا الحدقتين نحو المؤشر في نفس الاتجاه تماماً وتُرمشان معاً بتناغم، مع تنعيم رباعي **`4x SSAA`** حتى عند التصغير (`أصغر ×2` / `أصغر ×1`).
+  - **تحكم سهل من مكانين:** أزرار **`👁 عين واحدة | 👀 عينان`** في أعلى استوديو التخصيص (مع معاينة حية للزوج!)، وقائمة **`👀 عدد العيون`** عند النقر بزر الماوس الأيمن على العين أو أيقونة شريط المهام، مع الحفاظ على تمركز الموضع أثناء التبديل.
+
+---
+
+## ✨ أبرز ما في تحديث `v6.1` | Highlights from v6.1
 
 - **⚙ تحكم كامل بحد توقف المعالج التلقائي (Configurable CPU Auto-Pause Threshold):**
   - بدلاً من الحد الثابت القديم (`30%`)، يمكنك الآن اختيار الحد الذي يتوقف عنده EyeDock مؤقتاً بين **`10%` إلى `95%`** أو **تعطيله تماماً (`معطّل`)**.
