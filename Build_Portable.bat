@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableDelayedExpansion
-title EyeDock v6.3 - Build Portable EXE
+title EyeDock v7.0 - Build Portable EXE
 color 0A
 
 echo ============================================================
-echo        EyeDock v6.3 - Portable Builder (No Install)
+echo        EyeDock v7.0 - Portable Builder (No Install)
 echo ============================================================
 echo.
 
@@ -24,7 +24,11 @@ if not defined CSC_EXE (
 
 taskkill /F /IM EyeDock.exe >nul 2>&1
 
-echo [*] Compiling portable EyeDock.exe in current folder...
+echo [*] Compiling portable EyeDock.exe v7.0 (embedding 34 3D heads)...
+set "HEAD_RES="
+for %%F in ("%~dp0assets\heads\*.png") do (
+    set "HEAD_RES=!HEAD_RES! /resource:"%%~fF",EyeDock.Heads.%%~nxF"
+)
 "%CSC_EXE%" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output ^
   /win32icon:"%~dp0eye_dock.ico" ^
   /r:System.dll ^
@@ -32,6 +36,7 @@ echo [*] Compiling portable EyeDock.exe in current folder...
   /r:System.Drawing.dll ^
   /r:System.Windows.Forms.dll ^
   /r:System.Runtime.Serialization.dll ^
+  !HEAD_RES! ^
   /out:"%~dp0EyeDock.exe" ^
   "%~dp0EyeDock.cs"
 
