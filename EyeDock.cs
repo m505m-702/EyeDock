@@ -14113,12 +14113,40 @@ namespace EyeDock
             _collapseTimer.Stop();
             _vaultErrLbl.Text = "";
             string err;
-            bool verified = _vault.VerifyCurrentWindowsPasswordAndUnlock(Handle, out err);
+            bool verified = false;
+            bool wasTop = TopMost;
+            try
+            {
+                // Release TopMost temporarily so the native Windows Security prompt is always clearly in front
+                TopMost = false;
+                if (_eyeOverlay != null && !_eyeOverlay.IsDisposed) _eyeOverlay.TopMost = false;
+                verified = _vault.VerifyCurrentWindowsPasswordAndUnlock(Handle, out err);
+            }
+            finally
+            {
+                TopMost = wasTop;
+                if (_eyeOverlay != null && !_eyeOverlay.IsDisposed) _eyeOverlay.TopMost = true;
+            }
+
             if (verified)
             {
+                _vaultPassBox.Text = "";
+                _vaultConfirmBox.Text = "";
+                _vaultErrLbl.Text = "";
+                _vaultLockOverlay.Visible = false;
+                _expanded = true;
+                _customizeOpen = false;
+                _activeCategory = "vault";
+                Opacity = 1.0;
                 UpdateCounts();
-                ShowVaultLockOverlay(2);
-                ShowFlashStatus(L10n.T("✅ تم التحقق من ويندوز واستعادة الخزنة!", "✅ Windows verified — Vault recovered!"), Color.FromArgb(16, 185, 129));
+                RebuildFilterChips();
+                UpdateLayoutBounds();
+                RenderList();
+                Activate();
+                ShowFlashStatus(
+                    L10n.T("🔓 تم التحقق من كلمة مرور ويندوز وفتح الخزنة! ✓ (لتغيير كلمة السر اضغط 🔑)",
+                           "🔓 Windows verified — Vault opened! ✓ (Change password anytime via 🔑)"),
+                    Color.FromArgb(16, 185, 129));
             }
             else if (!string.IsNullOrEmpty(err))
             {
