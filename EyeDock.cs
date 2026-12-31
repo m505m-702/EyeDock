@@ -9943,6 +9943,57 @@ namespace EyeDock
             }
         }
 
+        private static string TryVerifyViaWindowsHello(string message, out bool available)
+        {
+            available = false;
+            try
+            {
+                string safeMsg = (message ?? "Verify your identity to unlock EyeDock Vault").Replace("'", "''");
+                string ps =
+                    "Add-Type -AssemblyName System.Runtime.WindowsRuntime; " +
+                    "$m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; " +
+                    "function Aw($op, $t) { $nt = $m.MakeGenericMethod($t).Invoke($null, @($op)); $nt.Wait(-1) | Out-Null; $nt.Result }; " +
+                    "$ucv = [Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]; " +
+                    "$av = Aw ($ucv::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability]); " +
+                    "if ($av.ToString() -ne 'Available') { Write-Output ('UNAVAIL:' + $av.ToString()); exit 0 }; " +
+                    "$res = Aw ($ucv::RequestVerificationAsync('" + safeMsg + "')) ([Windows.Security.Credentials.UI.UserConsentVerificationResult]); " +
+                    "Write-Output ('RES:' + $res.ToString())";
+
+                string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(ps));
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "powershell.exe";
+                psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encoded;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.CreateNoWindow = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+
+                using (Process proc = Process.Start(psi))
+                {
+                    if (proc == null) return "";
+                    string output = (proc.StandardOutput.ReadToEnd() ?? "").Trim();
+                    proc.WaitForExit(120000);
+                    string[] lines = output.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    for (int i = lines.Length - 1; i >= 0; i--)
+                    {
+                        string ln = lines[i].Trim();
+                        if (ln.StartsWith("UNAVAIL:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            available = false;
+                            return ln.Substring(8);
+                        }
+                        if (ln.StartsWith("RES:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            available = true;
+                            return ln.Substring(4);
+                        }
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
         public bool VerifyCurrentWindowsPasswordAndUnlock(IntPtr parentHwnd, out string errorMsg)
         {
             errorMsg = "";
@@ -9952,13 +10003,53 @@ namespace EyeDock
                 return false;
             }
 
+            // 1. Official Windows 10/11 UserConsentVerifier (supports Password, Windows Hello PIN, Fingerprint & Face!)
+            bool helloAvail;
+            string helloRes = TryVerifyViaWindowsHello(
+                L10n.T("تحقّق من هويتك لفتح خزنة EyeDock", "Verify your identity to unlock EyeDock Vault"),
+                out helloAvail);
+
+            if (helloAvail)
+            {
+                if (string.Equals(helloRes, "Verified", StringComparison.OrdinalIgnoreCase))
+                {
+                    lock (_sync)
+                    {
+                        if (_envelope == null || string.IsNullOrEmpty(_envelope.WinDpapiWrappedKeyB64))
+                        {
+                            errorMsg = L10n.T("مفتاح الاستعادة غير متوفر.", "Recovery key unavailable.");
+                            return false;
+                        }
+                        byte[] dpapiWrap = Convert.FromBase64String(_envelope.WinDpapiWrappedKeyB64);
+                        byte[] master = ProtectedData.Unprotect(dpapiWrap, DpapiEntropy, DataProtectionScope.CurrentUser);
+                        _masterKey = master;
+                        LoadManifestLocked();
+                        TouchActivity();
+                        return true;
+                    }
+                }
+                if (string.Equals(helloRes, "Canceled", StringComparison.OrdinalIgnoreCase))
+                {
+                    errorMsg = L10n.T("تم إلغاء التحقق من ويندوز.", "Windows verification cancelled.");
+                    return false;
+                }
+                if (string.Equals(helloRes, "RetriesExhausted", StringComparison.OrdinalIgnoreCase))
+                {
+                    errorMsg = L10n.T("❌ تم استنفاد المحاولات — حاول لاحقاً.", "❌ Too many attempts — please try again later.");
+                    return false;
+                }
+                errorMsg = L10n.T("❌ لم يتم التحقق من حساب ويندوز.", "❌ Windows verification failed.");
+                return false;
+            }
+
+            // 2. Classic Win32 Credential Prompt fallback (CREDUIWIN_GENERIC avoids unreadable CloudAP/Hello protected buffers!)
             NativeMethods.CREDUI_INFO ui = new NativeMethods.CREDUI_INFO();
             ui.cbSize = Marshal.SizeOf(ui);
             ui.hwndParent = parentHwnd;
             ui.pszCaptionText = L10n.T("استعادة خزنة EyeDock", "EyeDock Vault Recovery");
             ui.pszMessageText = L10n.T(
-                "أدخل كلمة مرور حساب ويندوز الخاص بك للتحقق من هويتك واستعادة الخزنة:",
-                "Enter your Windows account password to verify your identity and recover the Vault:");
+                "أدخل اسم المستخدم وكلمة مرور حساب ويندوز الحالي لفتح الخزنة:",
+                "Enter your current Windows account username and password to unlock the Vault:");
 
             uint authPkg = 0;
             IntPtr outBuf = IntPtr.Zero;
@@ -9974,7 +10065,7 @@ namespace EyeDock
                 out outBuf,
                 out outSize,
                 ref save,
-                NativeMethods.CREDUIWIN_ENUMERATE_CURRENT_USER);
+                NativeMethods.CREDUIWIN_GENERIC);
 
             if (ret == 1223) // ERROR_CANCELLED
             {
@@ -9987,18 +10078,30 @@ namespace EyeDock
                 return false;
             }
 
-            StringBuilder userSb = new StringBuilder(256);
-            StringBuilder domainSb = new StringBuilder(256);
-            StringBuilder passSb = new StringBuilder(256);
+            StringBuilder userSb = new StringBuilder(512);
+            StringBuilder domainSb = new StringBuilder(512);
+            StringBuilder passSb = new StringBuilder(512);
             IntPtr token = IntPtr.Zero;
             try
             {
                 int uLen = userSb.Capacity;
                 int dLen = domainSb.Capacity;
                 int pLen = passSb.Capacity;
-                if (!NativeMethods.CredUnPackAuthenticationBufferW(0, outBuf, outSize, userSb, ref uLen, domainSb, ref dLen, passSb, ref pLen))
+                bool unpacked = NativeMethods.CredUnPackAuthenticationBufferW(
+                    0, outBuf, outSize, userSb, ref uLen, domainSb, ref dLen, passSb, ref pLen);
+                if (!unpacked)
                 {
-                    errorMsg = L10n.T("تعذّرت قراءة بيانات التحقق.", "Could not read credential buffer.");
+                    userSb.Clear(); domainSb.Clear(); passSb.Clear();
+                    uLen = userSb.Capacity; dLen = domainSb.Capacity; pLen = passSb.Capacity;
+                    unpacked = NativeMethods.CredUnPackAuthenticationBufferW(
+                        1 /* CRED_PACK_PROTECTED_CREDENTIALS */, outBuf, outSize, userSb, ref uLen, domainSb, ref dLen, passSb, ref pLen);
+                }
+                if (!unpacked)
+                {
+                    int upErr = Marshal.GetLastWin32Error();
+                    errorMsg = string.Format(
+                        L10n.T("تعذّرت قراءة بيانات التحقق (رمز: {0}).", "Could not read credential buffer (code: {0})."),
+                        upErr);
                     return false;
                 }
 
@@ -10055,7 +10158,7 @@ namespace EyeDock
                     }
                 }
 
-                // Unwrap DPAPI-bound Master Key now that OS password verification succeeded!
+                // Unwrap DPAPI-bound Master Key now that OS verification succeeded!
                 lock (_sync)
                 {
                     if (_envelope == null || string.IsNullOrEmpty(_envelope.WinDpapiWrappedKeyB64))
@@ -14085,10 +14188,13 @@ namespace EyeDock
             _vaultLockOverlay.Controls.Add(_vaultPrimaryBtn);
 
             _vaultForgotBtn = new PillButton();
-            _vaultForgotBtn.Text = L10n.T("🔑 نسيت كلمة السر؟ (استعادة بكلمة مرور ويندوز)", "🔑 Forgot Password? (Recover w/ Windows Password)");
+            string forgotTxt = L10n.T("🔑 نسيت كلمة السر؟ (فتح بحساب ويندوز / PIN)", "🔑 Forgot Password? (Unlock w/ Windows / PIN)");
+            _vaultForgotBtn.Text = forgotTxt;
             _vaultForgotBtn.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
-            _vaultForgotBtn.Size = new Size(320, 30);
-            _vaultForgotBtn.Location = new Point(cx - 160, 310);
+            int forgotW = Math.Max(360, TextRenderer.MeasureText(forgotTxt, _vaultForgotBtn.Font).Width + 34);
+            forgotW = Math.Min(_vaultLockOverlay.Width - 28, forgotW);
+            _vaultForgotBtn.Size = new Size(forgotW, 32);
+            _vaultForgotBtn.Location = new Point(cx - forgotW / 2, 310);
             _vaultForgotBtn.CornerRadius = 10;
             _vaultForgotBtn.FillColor = Color.FromArgb(26, 32, 46);
             _vaultForgotBtn.BorderColor = ColAccent;
@@ -14237,7 +14343,9 @@ namespace EyeDock
         private void OnVaultForgotPasswordClick()
         {
             _collapseTimer.Stop();
-            _vaultErrLbl.Text = "";
+            _vaultErrLbl.ForeColor = Color.FromArgb(148, 214, 255);
+            _vaultErrLbl.Text = L10n.T("🔐 جاري فتح نافذة التحقق من ويندوز (PIN / كلمة المرور)...", "🔐 Opening Windows verification prompt...");
+            _vaultErrLbl.Refresh();
             string err;
             bool verified = false;
             bool wasTop = TopMost;
