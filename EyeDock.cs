@@ -7465,6 +7465,9 @@ namespace EyeDock
         public bool RestartForLanguage { get; private set; }
         public bool ReopenStudioAfterRestart { get; private set; }
         public string ReopenCategoryAfterRestart { get; private set; }
+        private readonly bool _reopenStudioOnStart;
+        private readonly string _reopenCategoryOnStart;
+        private bool _didReopenOnStart;
         private bool _cleanedUp;
 
         private VirtualCardList _cardList;
@@ -7859,6 +7862,8 @@ namespace EyeDock
 
         public EyeDockForm(bool reopenStudio, string reopenCategory)
         {
+            _reopenStudioOnStart = reopenStudio;
+            _reopenCategoryOnStart = reopenCategory;
             _store = new FileIndexStore();
             _monitor = new SystemMonitor();
             _eyeSettings = _store.LoadSettings();
@@ -7935,19 +7940,6 @@ namespace EyeDock
                 UpdateCounts();
                 RebuildFilterChips();
             }
-
-            if (reopenStudio)
-            {
-                BeginInvoke((MethodInvoker)delegate { if (!IsDisposed) OpenCustomizePanel(); });
-            }
-            else if (!string.IsNullOrEmpty(reopenCategory))
-            {
-                string catCopy = reopenCategory;
-                BeginInvoke((MethodInvoker)delegate
-                {
-                    if (!IsDisposed) { ExpandBar(); ShowCategory(catCopy); }
-                });
-            }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -7973,6 +7965,24 @@ namespace EyeDock
 
             try { NativeMethods.AddClipboardFormatListener(Handle); } catch { }
             SetTrayText(string.Format(L10n.T("EyeDock v7.0 ({0} للبحث السريع)", "EyeDock v7.0 ({0} quick search)"), _activeHotkeyLabel));
+
+            // Safely reopen Studio or active category AFTER window handle exists (fixes BeginInvoke crash on language switch!)
+            if (!_didReopenOnStart && (_reopenStudioOnStart || !string.IsNullOrEmpty(_reopenCategoryOnStart)))
+            {
+                _didReopenOnStart = true;
+                if (_reopenStudioOnStart)
+                {
+                    BeginInvoke((MethodInvoker)delegate { if (!IsDisposed) OpenCustomizePanel(); });
+                }
+                else
+                {
+                    string catCopy = _reopenCategoryOnStart;
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (!IsDisposed) { ExpandBar(); ShowCategory(catCopy); }
+                    });
+                }
+            }
         }
 
         protected override void WndProc(ref Message m)
@@ -11048,11 +11058,12 @@ namespace EyeDock
             _store.StartScan(
                 delegate(string msg)
                 {
-                    if (IsDisposed) return;
+                    if (IsDisposed || !IsHandleCreated) return;
                     try
                     {
                         BeginInvoke((MethodInvoker)delegate
                         {
+                            if (IsDisposed) return;
                             _statusLabel.Text = msg;
                             _statusLabel.ForeColor = ColAccent;
                         });
@@ -11061,11 +11072,12 @@ namespace EyeDock
                 },
                 delegate
                 {
-                    if (IsDisposed) return;
+                    if (IsDisposed || !IsHandleCreated) return;
                     try
                     {
                         BeginInvoke((MethodInvoker)delegate
                         {
+                            if (IsDisposed) return;
                             UpdateCounts();
                             RebuildFilterChips();
                             _statusLabel.Text = L10n.T("تم التحديث ✓", "Index updated ✓");
